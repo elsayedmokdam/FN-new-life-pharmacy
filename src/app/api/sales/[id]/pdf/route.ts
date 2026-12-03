@@ -1,0 +1,49 @@
+import { NextRequest, NextResponse } from "next/server";
+import { BASE_URL } from "@/services/config";
+import { apiLanguage } from "@/services/utils/helpers/apiLanguage";
+import { getAccessToken } from "@/services/utils/helpers/getMyToken";
+import { isObjectId } from "@/services/utils/helpers/validators";
+
+/** Streams bilingual Sales Invoice PDF (A4 or 80mm thermal) without exposing the session token. */
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const token = await getAccessToken();
+  if (!token) return new NextResponse("Unauthorized", { status: 401 });
+  if (!isObjectId(id)) return new NextResponse("Not found", { status: 404 });
+
+  const sp = req.nextUrl.searchParams;
+  const lang = sp.get("lang") === "en" ? "en" : "ar";
+  const format = sp.get("format") === "thermal" ? "thermal" : "a4";
+
+  const res = await fetch(
+    `${BASE_URL}/sales/${id}/pdf?lang=${lang}&format=${format}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Accept-Language": await apiLanguage(),
+      },
+      cache: "no-store",
+    },
+  );
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ message: "PDF export failed" }));
+    return NextResponse.json(
+      { message: body.message ?? "PDF export failed" },
+      { status: res.status },
+    );
+  }
+
+  return new NextResponse(res.body, {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition":
+        res.headers.get("content-disposition") ??
+        `inline; filename="invoice-${id}.pdf"`,
+      "Cache-Control": "no-store",
+    },
+  });
+}

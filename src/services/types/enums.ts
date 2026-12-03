@@ -1,0 +1,107 @@
+export const Role = {
+  SUPER_ADMIN: "super_admin",
+  OWNER: "owner",
+  STAFF: "staff",
+} as const;
+
+export type RoleType = (typeof Role)[keyof typeof Role];
+
+export type UserStatus = "active" | "inactive";
+export type BranchStatus = "active" | "inactive";
+export type SupplierStatus = "active" | "inactive";
+export type MedicineScope = "global" | "tenant";
+export type MedicineStatus = "active" | "archived";
+export type PackagingType =
+  | "whole_pack"
+  | "strip_pack"
+  | "bottle"
+  | "tube"
+  | "ampoule"
+  | "vial"
+  | "sachet"
+  | "suppository"
+  | "other";
+export type SaleUnit = "pack" | "strip";
+export type SubscriptionPlanStatus = "active" | "archived";
+export type SubscriptionStatus =
+  | "active"
+  | "grace_period"
+  | "expired"
+  | "suspended";
+export type PaymentMethod = "cash" | "wallet" | "bank_transfer" | "visa";
+export type SalePaymentSummary =
+  | PaymentMethod
+  | "mixed"
+  | "credit"
+  | "unpaid";
+export type SalePaymentStatus = "paid" | "partial" | "unpaid";
+export type CustomerLedgerType =
+  | "invoice_charge"
+  | "invoice_payment"
+  | "overpayment_credit"
+  | "credit_applied"
+  | "collection"
+  | "return_credit"
+  | "manual_adjustment";
+export type DailyClosingStatus = "closed" | "reopened";
+export type PurchaseStatus =
+  | "draft"
+  | "processing"
+  | "pending_review"
+  | "approved"
+  | "rejected"
+  | "cancelled";
+export type PurchaseSource = "manual" | "ocr";
+export type DiscountType = "percent" | "amount";
+export type StockStatus = "in_stock" | "low_stock" | "out_of_stock";
+export type BatchStatus = "active" | "depleted" | "expired" | "reset";
+export type StockMovementType =
+  | "purchase_in"
+  | "purchase_cancel_out"
+  | "purchase_return_out"
+  | "sale_out"
+  | "return_in"
+  | "return_damaged_loss"
+  | "adjustment_in"
+  | "adjustment_out"
+  | "transfer_in"
+  | "transfer_out"
+  | "stock_reset";
+export type StockAdjustmentType =
+  | "positive"
+  | "negative"
+  | "damaged"
+  | "expired"
+  | "missing"
+  | "physical_correction";
+export type SaleStatus = "completed" | "partially_returned" | "fully_returned";
+export type ReturnCondition =
+  | "sellable"
+  | "damaged"
+  | "expired"
+  | "opened"
+  | "quarantined";
+export type ShiftStatus = "open" | "closed";
+export type DiscrepancyStatus = "balanced" | "surplus" | "shortage";
+export type CashMovementType = "deposit" | "withdrawal";
+export type WhatsappFrequency = "daily" | "weekly";
+export type Period =
+  | "today"
+  | "yesterday"
+  | "this_week"
+  | "this_month"
+  | "last_month"
+  | "custom"
+  | "all";
+export type ReportKind =
+  | "profit"
+  | "sales"
+  | "purchases"
+  | "expenses"
+  | "inventory_valuation"
+  | "handovers"
+  | "returns"
+  | "branch_comparison"
+  | "staff_performance";
+export type ThemeMode = "light" | "dark" | "system";
+export type LocaleCode = "ar" | "en";

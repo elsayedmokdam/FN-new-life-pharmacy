@@ -1,0 +1,253 @@
+import type {
+  PaymentMethod,
+  ReturnCondition,
+  SalePaymentStatus,
+  SalePaymentSummary,
+  SaleStatus,
+  SaleUnit,
+} from "./enums";
+import type {
+  FefoAllocationPreview,
+  FefoBatchSummary,
+  Medicine,
+  MedicineBarcodeRecord,
+  ParsedBarcodeInfo,
+} from "./medicine_interface";
+
+export interface PosScanResult {
+  exists: boolean;
+  posReady: boolean;
+  reason:
+    | "ok"
+    | "not_found"
+    | "medicine_archived"
+    | "expired_only"
+    | "out_of_stock"
+    | "insufficient_stock";
+  parsed: ParsedBarcodeInfo;
+  medicine: Medicine | null;
+  barcodeRecord: MedicineBarcodeRecord | null;
+  isStripBased?: boolean;
+  stripsPerPack?: number;
+  defaultSaleUnit?: SaleUnit;
+  packageUnit: string | null;
+  conversionFactor: number;
+  requestedPackages: number;
+  requestedBaseUnits: number;
+  unitSellingPriceMinor: number;
+  packSellingPriceMinor?: number;
+  stripSellingPriceMinor?: number;
+  packageSellingPriceMinor: number;
+  availableQuantity: number;
+  availableCompletePacks?: number;
+  availableLooseStrips?: number;
+  expiredStockQuantity: number;
+  eligibleBatches: FefoBatchSummary[];
+  fefoPreview: FefoAllocationPreview[];
+  warnings: string[];
+}
+
+export interface PosImageExtracted {
+  arabicName: string | null;
+  englishName: string | null;
+  activeIngredient: string | null;
+  strength: string | null;
+  dosageForm: string | null;
+  manufacturer: string | null;
+  barcode: string | null;
+  confidence: number;
+  warnings: string[];
+}
+
+export interface PosImageCandidate {
+  medicineId: string;
+  brandName: string;
+  brandNameAr?: string;
+  genericName?: string;
+  activeIngredient?: string;
+  concentration?: string;
+  dosageForm?: string;
+  manufacturer?: string;
+  barcode?: string;
+  unitOfMeasurement: string;
+  confidence: number;
+  sellingPriceMinor: number;
+  availableQuantity: number;
+  expiredStockQuantity: number;
+  stockStatus: string;
+  fefoPreview: FefoAllocationPreview[];
+}
+
+export interface PosImageIdentifyResult {
+  provider: string;
+  extracted: PosImageExtracted;
+  candidates: PosImageCandidate[];
+  requiresConfirmation: true;
+  warnings: string[];
+}
+
+export interface SaleInvoiceItem {
+  _id: string;
+  medicineId: string;
+  medicineName: string;
+  scannedBarcode?: string;
+  packageUnit?: string;
+  conversionFactor?: number;
+  saleUnit?: SaleUnit;
+  saleQuantity?: number;
+  stripsPerPackSnapshot?: number;
+  saleUnitPriceMinor?: number;
+  quantity: number;
+  returnedQuantity: number;
+  unitPriceMinor: number;
+  unitSellingPriceMinor?: number;
+  discountMinor: number;
+  lineTotalMinor: number;
+  unitCostMinor?: number; // owner only
+  lineCogsMinor?: number; // owner only
+}
+
+export interface SaleReturnItem {
+  _id: string;
+  salesInvoiceItemId: string;
+  medicineName?: string;
+  quantity: number;
+  condition: ReturnCondition;
+  refundMinor: number;
+}
+
+export interface SalePaymentLine {
+  paymentMethod: PaymentMethod;
+  amountMinor: number;
+  referenceNumber?: string | null;
+}
+
+export interface SaleReturn {
+  _id: string;
+  returnNumber?: string;
+  salesInvoiceId: string | { _id: string; invoiceNumber: string };
+  customerId?: string | null;
+  branch?: { _id: string; name: string };
+  branchId?: string | { _id: string; name: string };
+  processedBy?: { _id: string; fullName: string };
+  totalRefundMinor: number;
+  paymentMethod: SalePaymentSummary;
+  refundPayments?: SalePaymentLine[];
+  customerCreditMinor?: number;
+  refundMethodOverridden?: boolean;
+  refundOverrideReason?: string | null;
+  reason: string;
+  returnedAt: string;
+  restockedCogsMinor?: number; // owner only
+  lossCogsMinor?: number; // owner only
+  items?: SaleReturnItem[];
+}
+
+export interface SaleCustomerSnapshot {
+  customerCode?: string;
+  phone: string;
+  normalizedPhone?: string;
+  name?: string;
+  address?: string;
+}
+
+export interface SaleInvoice {
+  _id: string;
+  invoiceNumber: string;
+  customerId?: string | null;
+  customer?: SaleCustomerSnapshot | null;
+  branchId?: string;
+  branch?: {
+    _id: string;
+    name: string;
+    address?: string;
+    phone?: string;
+    receiptHeader?: string;
+    receiptFooter?: string;
+  };
+  cashier?: { _id: string; fullName: string };
+  shiftId?: string;
+  soldAt: string;
+  subtotalMinor: number;
+  discountMinor: number;
+  invoiceDiscountType?: "percent" | "amount";
+  invoiceDiscountValue?: number;
+  invoiceDiscountAmountMinor?: number;
+  discountReason?: string | null;
+  discountApprovedBy?: string | null;
+  totalMinor: number;
+  paidMinor?: number;
+  creditAppliedMinor?: number;
+  unpaidMinor?: number;
+  overpaymentCreditMinor?: number;
+  cashReceivedMinor: number;
+  changeReturnedMinor: number;
+  paymentMethod: SalePaymentSummary;
+  paymentStatus?: SalePaymentStatus;
+  payments?: SalePaymentLine[];
+  status: SaleStatus;
+  totalCogsMinor?: number; // owner only
+  grossProfitMinor?: number; // owner only
+  notes?: string;
+  items?: SaleInvoiceItem[];
+  returns?: SaleReturn[];
+}
+
+export interface CreateSalePayload {
+  branchId: string;
+  customerId?: string;
+  customer?: {
+    phone: string;
+    name?: string;
+    address?: string;
+  };
+  items: Array<{
+    medicineId: string;
+    quantity: number;
+    saleUnit?: SaleUnit;
+    saleQuantity?: number;
+    discountMinor?: number;
+    scannedBarcode?: string;
+    packageUnit?: string;
+    conversionFactor?: number;
+  }>;
+  invoiceDiscountMinor?: number;
+  invoiceDiscountType?: "percent" | "amount";
+  invoiceDiscountValue?: number;
+  discountReason?: string;
+  discountApprover?: {
+    email: string;
+    password: string;
+  };
+  paymentMethod?: PaymentMethod;
+  cashReceivedMinor?: number;
+  payments?: SalePaymentLine[];
+  applyCustomerCredit?: boolean;
+  transferOverpaymentToCredit?: boolean;
+  allowPartialPayment?: boolean;
+  notes?: string;
+  idempotencyKey?: string;
+}
+
+export interface CreateReturnPayload {
+  salesInvoiceId: string;
+  customerPhone?: string;
+  items: Array<{
+    salesInvoiceItemId: string;
+    quantity: number;
+    returnUnit?: SaleUnit;
+    returnUnitQuantity?: number;
+    condition: ReturnCondition;
+  }>;
+  paymentMethod?: PaymentMethod;
+  refundPayments?: SalePaymentLine[];
+  refundToCustomerCreditMinor?: number;
+  refundOverrideReason?: string;
+  reason: string;
+  idempotencyKey?: string;
+}
+
+export interface ReturnableSaleMatch {
+  invoice: SaleInvoice;
+  matchedItems: SaleInvoiceItem[];
+}

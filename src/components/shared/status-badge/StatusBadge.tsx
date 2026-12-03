@@ -1,0 +1,129 @@
+"use client";
+
+import { useT } from "@/i18n/LocaleProvider";
+import { cn } from "@/lib/utils";
+
+const STYLES: Record<string, string> = {
+  active:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  approved:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  completed:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  in_stock:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  open: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  balanced:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  sellable:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  restocked_sellable:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  settled:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  resolved:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  deposit:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+
+  grace_period:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  pending_review:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  pending_approval:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  pending:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  requested:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  quarantined:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  applied:
+    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  draft: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  low_stock:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  partially_returned:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  surplus:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  warning:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+
+  inactive:
+    "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  rejected:
+    "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  expired: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  expired_only:
+    "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  opened: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  suspended: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  cancelled: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  out_of_stock: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  fully_returned:
+    "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  shortage: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  voided: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  critical: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  damaged: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  withdrawal: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+
+  info: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  ocr: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  super_admin:
+    "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
+  owner: "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/25",
+  staff: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  global: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  tenant: "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/25",
+
+  archived: "bg-muted text-muted-foreground border-border",
+  depleted: "bg-muted text-muted-foreground border-border",
+  reset: "bg-muted text-muted-foreground border-border",
+  closed: "bg-muted text-muted-foreground border-border",
+  manual: "bg-muted text-muted-foreground border-border",
+
+  // Multi-method payments & customer ledger
+  cash: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  wallet: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
+  bank_transfer: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  visa: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/25",
+  mixed: "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/25",
+  credit: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  paid: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  partial: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  unpaid: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  reopened: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  collection: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  overpayment_credit: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  return_credit: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  credit_applied: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  invoice_charge: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  invoice_payment: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  manual_adjustment: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
+};
+
+export default function StatusBadge({
+  value,
+  label,
+  className,
+}: {
+  value: string;
+  label?: string;
+  className?: string;
+}) {
+  const { t } = useT();
+  const translated = label ?? t(`status.${value}`);
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap",
+        STYLES[value] ?? "bg-muted text-foreground border-border",
+        className,
+      )}
+    >
+      {translated === `status.${value}` ? value : translated}
+    </span>
+  );
+}
