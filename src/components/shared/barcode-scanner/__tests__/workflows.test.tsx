@@ -184,7 +184,7 @@ describe("POS & Purchase Barcode Integration", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Panadol Extra")).toBeInTheDocument();
-      expect(screen.getByText("10")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("10")).toBeInTheDocument();
       expect(screen.getByText(/FEFO-01/)).toBeInTheDocument();
       expect(screen.getByText(/1 box = 10 base units/)).toBeInTheDocument();
     });

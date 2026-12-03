@@ -31,6 +31,14 @@ import GS1DataPreview from "@/components/shared/barcode-scanner/GS1DataPreview";
 import MedicineBarcodeManager from "@/components/shared/barcode-scanner/MedicineBarcodeManager";
 import UnknownBarcodeDialog from "@/components/shared/barcode-scanner/UnknownBarcodeDialog";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
+import {
+  formatDosageFormLabel,
+  getDosageFormOptions,
+  getPackagingTypeOptions,
+  normalizeDosageFormClient,
+  normalizePackagingTypeClient,
+} from "@/lib/dosageForm";
 import { minorToInput, parseMinor } from "@/lib/money";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
 import {
@@ -67,6 +75,7 @@ export default function MedicinesView({
   role: RoleType;
 }) {
   const { t } = useT();
+  const singleFlight = useSingleFlight();
   const canManage = role === "owner" || role === "super_admin";
   const [activeTab, setActiveTab] = useState<"pharmacy" | "reference">(
     "pharmacy",
@@ -75,6 +84,7 @@ export default function MedicinesView({
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("active");
+  const [dosageFormFilter, setDosageFormFilter] = useState("");
   const [sort, setSort] = useState("brandName:asc");
   const [pending, startTransition] = useTransition();
   const first = useRef(true);
@@ -108,6 +118,7 @@ export default function MedicinesView({
         sort,
         search: search || undefined,
         status: statusFilter || undefined,
+        dosageForm: dosageFormFilter || undefined,
       });
       if (res.ok) setData(res.data.data);
       else notify.apiError(res.error);
@@ -121,7 +132,7 @@ export default function MedicinesView({
     }
     refresh(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, search, statusFilter, sort]);
+  }, [page, search, statusFilter, dosageFormFilter, sort]);
 
   const onSubmit = async (values: any) => {
     const isStrip = Boolean(values.isStripBased);
@@ -172,6 +183,7 @@ export default function MedicinesView({
   };
 
   const onToggleArchive = async (m: Medicine) => {
+    if (singleFlight.isInFlight(`archive:${m._id}`)) return;
     const next = m.status === "active" ? "archived" : "active";
     const ok = await confirmDialog({
       title: m.brandName,
@@ -181,12 +193,20 @@ export default function MedicinesView({
       danger: next === "archived",
     });
     if (!ok) return;
-    startTransition(async () => {
-      const res = await archiveMedicineAction(m._id, next);
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("app.updatedSuccess"));
-      refresh();
-    });
+    void singleFlight.run(`archive:${m._id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await archiveMedicineAction(m._id, next);
+            if (!res.ok) return notify.apiError(res.error);
+            notify.success(t("app.updatedSuccess"));
+            refresh();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const handleManualBarcodeLookup = async (code: string) => {
@@ -201,14 +221,22 @@ export default function MedicinesView({
   };
 
   const handleVerifyMedicine = (m: Medicine) => {
-    startTransition(async () => {
-      const res = await verifyMedicineAction(m._id, {
-        verificationStatus: "verified",
-      });
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("medicine.verifiedSuccess"));
-      refresh();
-    });
+    void singleFlight.run(`verify:${m._id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await verifyMedicineAction(m._id, {
+              verificationStatus: "verified",
+            });
+            if (!res.ok) return notify.apiError(res.error);
+            notify.success(t("medicine.verifiedSuccess"));
+            refresh();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const runCatalogImport = async (dryRun: boolean) => {
@@ -251,6 +279,12 @@ export default function MedicinesView({
                 {t("packaging.stripsBadge", { count: m.stripsPerPack ?? 1 })}
               </span>
             )}
+            {m.dosageFormReviewRequired && (
+              <StatusBadge
+                value="pending_review"
+                label={t("dosageForm.reviewRequired")}
+              />
+            )}
             {m.verificationStatus && m.verificationStatus !== "verified" && (
               <StatusBadge
                 value="pending_review"
@@ -261,7 +295,7 @@ export default function MedicinesView({
           <div className="text-xs text-muted-foreground">
             {m.genericName || "—"}
             {m.concentration ? ` · ${m.concentration}` : ""}
-            {m.dosageForm ? ` · ${m.dosageForm}` : ""}
+            {m.dosageForm ? ` · ${formatDosageFormLabel(m.dosageForm, t)}` : ""}
             {m.packageSize ? ` · ${m.packageSize}` : ""}
           </div>
         </div>
@@ -416,6 +450,15 @@ export default function MedicinesView({
                   { value: "archived", label: t("status.archived") },
                 ]}
               />
+              <FilterSelect
+                value={dosageFormFilter}
+                onChange={(v) => {
+                  setPage(1);
+                  setDosageFormFilter(v);
+                }}
+                allLabel={t("dosageForm.allForms")}
+                options={getDosageFormOptions(t)}
+              />
             </div>
             {canManage && (
               <div className="flex flex-wrap items-center gap-2">
@@ -523,7 +566,7 @@ export default function MedicinesView({
                       barcode: prefilledScan?.parsed.barcode ?? "",
                       activeIngredient: "",
                       concentration: "",
-                      dosageForm: "Tablets",
+                      dosageForm: "Tablet",
                       packageSize: "",
                       manufacturer: "",
                       unitOfMeasurement: "box",
@@ -543,7 +586,8 @@ export default function MedicinesView({
                       barcode: modal.barcode ?? "",
                       activeIngredient: modal.activeIngredient ?? "",
                       concentration: modal.concentration ?? "",
-                      dosageForm: modal.dosageForm ?? "",
+                      dosageForm:
+                        normalizeDosageFormClient(modal.dosageForm) || "Other",
                       packageSize: modal.packageSize ?? "",
                       manufacturer: modal.manufacturer ?? "",
                       unitOfMeasurement: modal.unitOfMeasurement ?? "box",
@@ -554,9 +598,11 @@ export default function MedicinesView({
                           ? Math.max(2, modal.stripsPerPack ?? 2)
                           : 1,
                       ),
-                      packagingType:
-                        modal.packagingType ??
-                        (modal.isStripBased ? "strip_pack" : "whole_pack"),
+                      packagingType: normalizePackagingTypeClient(
+                        modal.packagingType,
+                        modal.dosageForm,
+                        modal.isStripBased,
+                      ),
                       purchasePriceMajor: minorToInput(
                         modal.defaultPurchasePriceMinor ?? 0,
                       ),
@@ -609,8 +655,11 @@ export default function MedicinesView({
                 },
                 {
                   name: "dosageForm",
-                  type: "input",
+                  type: "select",
                   label: t("medicine.dosageForm"),
+                  props: {
+                    options: getDosageFormOptions(t),
+                  },
                 },
                 {
                   name: "packageSize",
@@ -665,17 +714,7 @@ export default function MedicinesView({
                   type: "select",
                   label: t("packaging.type"),
                   props: {
-                    options: [
-                      { value: "whole_pack", label: t("packaging.opt.whole_pack") },
-                      { value: "strip_pack", label: t("packaging.opt.strip_pack") },
-                      { value: "bottle", label: t("packaging.opt.bottle") },
-                      { value: "tube", label: t("packaging.opt.tube") },
-                      { value: "ampoule", label: t("packaging.opt.ampoule") },
-                      { value: "vial", label: t("packaging.opt.vial") },
-                      { value: "sachet", label: t("packaging.opt.sachet") },
-                      { value: "suppository", label: t("packaging.opt.suppository") },
-                      { value: "other", label: t("packaging.opt.other") },
-                    ],
+                    options: getPackagingTypeOptions(t),
                   },
                 },
                 {

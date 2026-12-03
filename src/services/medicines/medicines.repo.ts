@@ -8,6 +8,7 @@ import { addMedicineBarcodeService } from "./addMedicineBarcode.service";
 import { updateMedicineBarcodeService } from "./updateMedicineBarcode.service";
 import { deleteMedicineBarcodeService } from "./deleteMedicineBarcode.service";
 import { scanMedicineBarcodeService } from "./scanMedicineBarcode.service";
+import { searchBarcodesService } from "./searchBarcodes.service";
 import { lookupByBarcodeService } from "./lookupByBarcode.service";
 import { parseBarcodeService } from "./parseBarcode.service";
 import { importMedicineCatalogService } from "./importMedicineCatalog.service";
@@ -18,6 +19,7 @@ export const MedicinesRepo = {
   lookupMedicines: lookupMedicinesService,
   lookupByBarcode: lookupByBarcodeService,
   scanBarcode: scanMedicineBarcodeService,
+  searchBarcodes: searchBarcodesService,
   parseBarcode: parseBarcodeService,
   getMedicine: getMedicineService,
   createMedicine: createMedicineService,

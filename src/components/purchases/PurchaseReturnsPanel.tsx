@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { FiCheckCircle, FiPlus, FiSearch, FiSlash } from "react-icons/fi";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
@@ -9,8 +9,11 @@ import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
 import ReasonDialog from "@/components/shared/modal/ReasonDialog";
+import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { formatDate, formatDateTime } from "@/lib/format";
+import { makeIdempotencyKey } from "@/lib/idempotency";
 import { useAppSelector } from "@/redux/store/hooks";
 import {
   approvePurchaseReturnAction,
@@ -21,6 +24,8 @@ import {
   verifyPurchaseReturnAction,
 } from "@/services/actions/purchases.action";
 import { confirmDialog, notify } from "@/services/utils/helpers/alerts";
+import { isConnectivityError } from "@/services/utils/httpError";
+import { safeAction } from "@/services/utils/safeAction";
 import type { Paginated } from "@/services/types/api_interface";
 import type {
   PurchaseReturn,
@@ -43,6 +48,8 @@ export default function PurchaseReturnsPanel({
 }) {
   const { t, locale } = useT();
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
+  const prTxGuard = useTransactionGuard("purchase_return");
+  const prKeyRef = useRef<string>(makeIdempotencyKey("pr"));
   const [returnsData, setReturnsData] =
     useState<Paginated<PurchaseReturn>>(EMPTY_PAGINATED);
   const [creditsData, setCreditsData] =
@@ -97,6 +104,8 @@ export default function PurchaseReturnsPanel({
     setVerified(null);
     setReturnQtys({});
     setReason("");
+    prKeyRef.current = makeIdempotencyKey("pr");
+    prTxGuard.clearUnconfirmed();
   };
 
   const handleVerify = async (e: React.FormEvent) => {
@@ -104,9 +113,11 @@ export default function PurchaseReturnsPanel({
     if (!invoiceNumber.trim()) return;
     setVerifying(true);
     try {
-      const res = await verifyPurchaseReturnAction({
-        invoiceNumber: invoiceNumber.trim(),
-      });
+      const res = await safeAction(() =>
+        verifyPurchaseReturnAction({
+          invoiceNumber: invoiceNumber.trim(),
+        }),
+      );
       if (!res.ok) return notify.apiError(res.error);
       setVerified(res.data.data);
       const map: Record<string, number> = {};
@@ -114,6 +125,8 @@ export default function PurchaseReturnsPanel({
         map[it.purchaseInvoiceItemId] = 0;
       }
       setReturnQtys(map);
+      prKeyRef.current = makeIdempotencyKey("pr");
+      prTxGuard.clearUnconfirmed();
     } finally {
       setVerifying(false);
     }
@@ -121,7 +134,7 @@ export default function PurchaseReturnsPanel({
 
   const handleSubmitReturn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!verified) return;
+    if (!verified || prTxGuard.isUnconfirmed) return;
     const chosen = Object.entries(returnQtys)
       .filter(([, q]) => q > 0)
       .map(([purchaseInvoiceItemId, quantity]) => ({
@@ -134,12 +147,23 @@ export default function PurchaseReturnsPanel({
     }
     setSubmitting(true);
     try {
-      const res = await createPurchaseReturnAction({
-        purchaseInvoiceId: verified.invoice._id,
-        items: chosen,
-        reason: reason.trim(),
-      });
-      if (!res.ok) return notify.apiError(res.error);
+      const idempotencyKey = prKeyRef.current;
+      const res = await safeAction(() =>
+        createPurchaseReturnAction({
+          purchaseInvoiceId: verified.invoice._id,
+          items: chosen,
+          reason: reason.trim(),
+          idempotencyKey,
+        }),
+      );
+      if (!res.ok) {
+        if (isConnectivityError(res.error)) {
+          prTxGuard.markUnconfirmed(idempotencyKey);
+          return;
+        }
+        return notify.apiError(res.error, { isCriticalMutation: true });
+      }
+      prTxGuard.clearUnconfirmed();
       notify.success(t("purchaseReturn.createdSuccess"));
       setCreateOpen(false);
       resetModal();
@@ -415,15 +439,38 @@ export default function PurchaseReturnsPanel({
               className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring"
             />
 
+            {prTxGuard.isUnconfirmed && (
+              <UnconfirmedTransactionAlert
+                verifying={prTxGuard.verifying}
+                onVerify={() =>
+                  void prTxGuard.verify({
+                    onAlreadyCompleted: () => {
+                      setCreateOpen(false);
+                      resetModal();
+                      loadReturns(1);
+                    },
+                  })
+                }
+                onDismiss={prTxGuard.clearUnconfirmed}
+              />
+            )}
+
             <div className="flex justify-end gap-2">
               <AppButton
                 type="button"
                 variant="outline"
-                onClick={() => setVerified(null)}
+                onClick={() => {
+                  prTxGuard.clearUnconfirmed();
+                  setVerified(null);
+                }}
               >
                 {t("app.back")}
               </AppButton>
-              <AppButton type="submit" loading={submitting}>
+              <AppButton
+                type="submit"
+                loading={submitting}
+                disabled={prTxGuard.isUnconfirmed}
+              >
                 {t("app.create")}
               </AppButton>
             </div>

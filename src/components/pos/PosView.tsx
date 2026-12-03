@@ -2,13 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import {
+  FiCalendar,
   FiCheckCircle,
   FiDownload,
+  FiEye,
+  FiFileText,
   FiImage,
+  FiMapPin,
   FiMinus,
   FiPlus,
   FiPrinter,
-  FiShoppingCart,
+  FiRefreshCw,
   FiTrash2,
   FiUser,
   FiX,
@@ -23,7 +27,11 @@ import GS1DataPreview from "@/components/shared/barcode-scanner/GS1DataPreview";
 import UnknownBarcodeDialog from "@/components/shared/barcode-scanner/UnknownBarcodeDialog";
 import { playScanBeep } from "@/components/shared/barcode-scanner/utils/sound";
 import PosImageIdentifyModal from "./PosImageIdentifyModal";
+import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
+import { useTransactionGuard } from "@/hooks/useTransactionGuard";
+import { formatDosageFormLabel } from "@/lib/dosageForm";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { formatMinor, parseMinor, parseRateBps, percentOf } from "@/lib/money";
 import { computeStripPriceMinor, decomposeStockUnits } from "@/lib/packaging";
@@ -39,8 +47,10 @@ import {
 } from "@/services/actions/sales.action";
 import { getCurrentShiftAction } from "@/services/actions/shifts.action";
 import { notify } from "@/services/utils/helpers/alerts";
+import { isConnectivityError } from "@/services/utils/httpError";
+import { safeAction } from "@/services/utils/safeAction";
 import type { Customer } from "@/services/types/customer_interface";
-import type { PaymentMethod, SaleUnit } from "@/services/types/enums";
+import type { CustomerType, PaymentMethod, SaleUnit } from "@/services/types/enums";
 import type {
   FefoAllocationPreview,
   LookupMedicine,
@@ -67,9 +77,15 @@ const PAYMENT_METHOD_OPTIONS: PaymentMethod[] = [
   "visa",
 ];
 
+const makePosIdempotencyKey = () =>
+  typeof crypto !== "undefined" && crypto.randomUUID
+    ? `pos-${crypto.randomUUID().slice(0, 32)}`
+    : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
 interface CartLine {
   medicineId: string;
   brandName: string;
+  dosageForm?: string;
   unitPriceMinor: number; // active saleUnit price (pack or strip)
   packSellingPriceMinor: number;
   stripSellingPriceMinor: number;
@@ -109,6 +125,13 @@ export default function PosView({
   const [search, setSearch] = useState("");
   const [results, setResults] = useState<LookupMedicine[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
+  const cartRef = useRef<CartLine[]>(cart);
+  useEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
+  const singleFlight = useSingleFlight();
+  const saleTxGuard = useTransactionGuard("sale");
+  const draftIdempotencyKeyRef = useRef<string>(makePosIdempotencyKey());
   const [invoiceDiscountType, setInvoiceDiscountType] = useState<
     "amount" | "percent"
   >("amount");
@@ -141,8 +164,16 @@ export default function PosView({
   const [quickAddCustOpen, setQuickAddCustOpen] = useState(false);
   const [newCustPhone, setNewCustPhone] = useState("");
   const [newCustName, setNewCustName] = useState("");
+  const [newCustType, setNewCustType] = useState<CustomerType>("individual");
   const [newCustAddress, setNewCustAddress] = useState("");
   const [savingCust, setSavingCust] = useState(false);
+  const [receiptDetailOpen, setReceiptDetailOpen] = useState(false);
+  const [invoiceNow] = useState(() => new Date().toISOString());
+
+  const activeBranchName =
+    shift?.branch?.name ||
+    branches.find((b) => b._id === activeBranchId)?.name ||
+    "—";
 
   const scanRef = useRef<HTMLInputElement>(null);
   const firstBranch = useRef(true);
@@ -196,6 +227,7 @@ export default function PosView({
       const res = await createCustomerAction({
         phone: newCustPhone.trim(),
         name: newCustName.trim() || undefined,
+        customerType: newCustType,
         address: newCustAddress.trim() || undefined,
       });
       if (!res.ok) return notify.apiError(res.error);
@@ -205,6 +237,7 @@ export default function PosView({
       setQuickAddCustOpen(false);
       setNewCustPhone("");
       setNewCustName("");
+      setNewCustType("individual");
       setNewCustAddress("");
       notify.success(t("app.createdSuccess"));
     } finally {
@@ -228,35 +261,35 @@ export default function PosView({
       isStrip && available < stripsPerPack ? "strip" : "pack";
     const stepBase = isStrip && defaultUnit === "pack" ? stripsPerPack : 1;
 
-    setCart((prev) => {
-      const idx = prev.findIndex((l) => l.medicineId === med._id);
-      if (idx >= 0) {
-        const line = prev[idx];
-        const lineStep =
-          line.isStripBased && line.saleUnit === "pack" ? line.stripsPerPack : 1;
-        const nextBase = line.quantity + lineStep;
-        if (available > 0 && nextBase > available) {
-          notify.error(t("pos.maxStockReached"));
-          return prev;
-        }
+    const prev = cartRef.current;
+    const idx = prev.findIndex((l) => l.medicineId === med._id);
+    if (idx >= 0) {
+      const line = prev[idx];
+      const lineStep =
+        line.isStripBased && line.saleUnit === "pack" ? line.stripsPerPack : 1;
+      const nextBase = line.quantity + lineStep;
+      if (available > 0 && nextBase > available) {
+        notify.error(t("pos.maxStockReached"));
+      } else {
         const next = [...prev];
         next[idx] = {
           ...line,
           saleQuantity: line.saleQuantity + 1,
           quantity: nextBase,
         };
-        return next;
+        cartRef.current = next;
+        setCart(next);
       }
-      if (available <= 0) {
-        notify.error(t("pos.maxStockReached"));
-        return prev;
-      }
+    } else if (available <= 0) {
+      notify.error(t("pos.maxStockReached"));
+    } else {
       const activePrice = defaultUnit === "strip" ? stripPrice : packPrice;
-      return [
+      const next: CartLine[] = [
         ...prev,
         {
           medicineId: med._id,
           brandName: med.brandName,
+          dosageForm: med.dosageForm,
           unitPriceMinor: activePrice,
           packSellingPriceMinor: packPrice,
           stripSellingPriceMinor: stripPrice,
@@ -273,38 +306,42 @@ export default function PosView({
           conversionFactor: stepBase,
         },
       ];
-    });
+      cartRef.current = next;
+      setCart(next);
+    }
     setSearch("");
     setResults([]);
     scanRef.current?.focus();
   };
 
   const addImageCandidateToCart = (cand: PosImageCandidate) => {
-    setCart((prev) => {
-      const idx = prev.findIndex((l) => l.medicineId === cand.medicineId);
-      if (idx >= 0) {
-        const line = prev[idx];
-        const lineStep =
-          line.isStripBased && line.saleUnit === "pack" ? line.stripsPerPack : 1;
-        if (line.quantity + lineStep > cand.availableQuantity) {
-          notify.error(t("pos.maxStockReached"));
-          return prev;
-        }
-        const next = [...prev];
-        next[idx] = {
-          ...line,
-          saleQuantity: line.saleQuantity + 1,
-          quantity: line.quantity + lineStep,
-          availableQuantity: cand.availableQuantity,
-          fefoPreview: cand.fefoPreview,
-        };
-        return next;
+    const prev = cartRef.current;
+    const idx = prev.findIndex((l) => l.medicineId === cand.medicineId);
+    if (idx >= 0) {
+      const line = prev[idx];
+      const lineStep =
+        line.isStripBased && line.saleUnit === "pack" ? line.stripsPerPack : 1;
+      if (line.quantity + lineStep > cand.availableQuantity) {
+        notify.error(t("pos.maxStockReached"));
+        scanRef.current?.focus();
+        return;
       }
-      if (cand.availableQuantity <= 0) {
-        notify.error(t("scanner.posOutOfStock"));
-        return prev;
-      }
-      return [
+      const next = [...prev];
+      next[idx] = {
+        ...line,
+        saleQuantity: line.saleQuantity + 1,
+        quantity: line.quantity + lineStep,
+        availableQuantity: cand.availableQuantity,
+        fefoPreview: cand.fefoPreview,
+      };
+      cartRef.current = next;
+      setCart(next);
+    } else if (cand.availableQuantity <= 0) {
+      notify.error(t("scanner.posOutOfStock"));
+      scanRef.current?.focus();
+      return;
+    } else {
+      const next: CartLine[] = [
         ...prev,
         {
           medicineId: cand.medicineId,
@@ -325,7 +362,9 @@ export default function PosView({
           fefoPreview: cand.fefoPreview,
         },
       ];
-    });
+      cartRef.current = next;
+      setCart(next);
+    }
     playScanBeep("success");
     scanRef.current?.focus();
   };
@@ -379,22 +418,21 @@ export default function PosView({
         notify.error(t("scanner.expiredWarning"));
       }
 
-      setCart((prev) => {
-        const idx = prev.findIndex((l) => l.medicineId === med._id);
-        if (idx >= 0) {
-          const line = prev[idx];
-          const lineStep =
-            line.isStripBased && line.saleUnit === "pack"
-              ? line.stripsPerPack
-              : line.isStripBased
-                ? 1
-                : step;
-          const nextBase = line.quantity + lineStep;
-          if (nextBase > available) {
-            playScanBeep("error");
-            notify.error(t("pos.maxStockReached"));
-            return prev;
-          }
+      const prev = cartRef.current;
+      const idx = prev.findIndex((l) => l.medicineId === med._id);
+      if (idx >= 0) {
+        const line = prev[idx];
+        const lineStep =
+          line.isStripBased && line.saleUnit === "pack"
+            ? line.stripsPerPack
+            : line.isStripBased
+              ? 1
+              : step;
+        const nextBase = line.quantity + lineStep;
+        if (nextBase > available) {
+          playScanBeep("error");
+          notify.error(t("pos.maxStockReached"));
+        } else {
           const next = [...prev];
           next[idx] = {
             ...line,
@@ -412,18 +450,19 @@ export default function PosView({
             scannedBarcode: scan.parsed.barcode,
             fefoPreview: scan.fefoPreview,
           };
-          return next;
+          cartRef.current = next;
+          setCart(next);
         }
-        if (available < step) {
-          playScanBeep("error");
-          notify.error(t("scanner.posInsufficientForPack"));
-          return prev;
-        }
-        return [
+      } else if (available < step) {
+        playScanBeep("error");
+        notify.error(t("scanner.posInsufficientForPack"));
+      } else {
+        const next: CartLine[] = [
           ...prev,
           {
             medicineId: med._id,
             brandName: med.brandName,
+            dosageForm: med.dosageForm,
             unitPriceMinor: activeUnitPrice,
             packSellingPriceMinor: packPrice,
             stripSellingPriceMinor: stripPrice,
@@ -440,7 +479,9 @@ export default function PosView({
             fefoPreview: scan.fefoPreview,
           },
         ];
-      });
+        cartRef.current = next;
+        setCart(next);
+      }
       setSearch("");
       setResults([]);
       scanRef.current?.focus();
@@ -521,69 +562,136 @@ export default function PosView({
   );
 
   const updateQty = (medicineId: string, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((line) => {
-          if (line.medicineId !== medicineId) return line;
-          const nextSaleQty = line.saleQuantity + delta;
-          if (nextSaleQty <= 0) {
-            return { ...line, saleQuantity: 0, quantity: 0 };
-          }
-          const factor =
-            line.isStripBased && line.saleUnit === "pack"
-              ? line.stripsPerPack
-              : 1;
-          const nextBase = nextSaleQty * factor;
-          if (nextBase > line.availableQuantity) {
-            notify.error(t("pos.maxStockReached"));
-            return line;
-          }
-          return { ...line, saleQuantity: nextSaleQty, quantity: nextBase };
-        })
-        .filter((l) => l.quantity > 0),
-    );
+    const prev = cartRef.current;
+    let errorMsg: string | null = null;
+    const next = prev
+      .map((line) => {
+        if (line.medicineId !== medicineId) return line;
+        const nextSaleQty = line.saleQuantity + delta;
+        if (nextSaleQty <= 0) {
+          return { ...line, saleQuantity: 0, quantity: 0 };
+        }
+        const factor =
+          line.isStripBased && line.saleUnit === "pack"
+            ? line.stripsPerPack
+            : 1;
+        const nextBase = nextSaleQty * factor;
+        if (nextBase > line.availableQuantity) {
+          errorMsg = t("pos.maxStockReached");
+          return line;
+        }
+        return { ...line, saleQuantity: nextSaleQty, quantity: nextBase };
+      })
+      .filter((l) => l.quantity > 0);
+    if (errorMsg) {
+      notify.error(errorMsg);
+      return;
+    }
+    cartRef.current = next;
+    setCart(next);
+  };
+
+  const setExactSaleQty = (medicineId: string, rawVal: string) => {
+    const parsed = parseInt(rawVal, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    const prev = cartRef.current;
+    let errorMsg: string | null = null;
+    const next = prev.map((line) => {
+      if (line.medicineId !== medicineId) return line;
+      const factor =
+        line.isStripBased && line.saleUnit === "pack"
+          ? line.stripsPerPack
+          : 1;
+      const maxSaleQty = Math.max(
+        1,
+        Math.floor(line.availableQuantity / factor),
+      );
+      if (parsed > maxSaleQty) {
+        errorMsg = t("pos.maxStockReached");
+        return {
+          ...line,
+          saleQuantity: maxSaleQty,
+          quantity: maxSaleQty * factor,
+        };
+      }
+      return { ...line, saleQuantity: parsed, quantity: parsed * factor };
+    });
+    cartRef.current = next;
+    setCart(next);
+    if (errorMsg) {
+      notify.error(errorMsg);
+    }
+  };
+
+  const clearDraftInvoice = () => {
+    cartRef.current = [];
+    setCart([]);
+    draftIdempotencyKeyRef.current = makePosIdempotencyKey();
+    saleTxGuard.clearUnconfirmed();
+    setSelectedCustomer(null);
+    setApplyCustomerCredit(false);
+    setTransferOverpaymentToCredit(false);
+    setAllowPartialPayment(false);
+    setCustomerSearch("");
+    setCustomerHits([]);
+    setInvoiceDiscountMajor("");
+    setDiscountReason("");
+    setPaymentRows([
+      { paymentMethod: "cash", amountMajor: "", referenceNumber: "" },
+    ]);
+    setNotes("");
+    setLastGs1(null);
+    setSearch("");
+    setResults([]);
+    scanRef.current?.focus();
   };
 
   const switchLineSaleUnit = (medicineId: string, nextUnit: SaleUnit) => {
-    setCart((prev) =>
-      prev.map((line) => {
-        if (line.medicineId !== medicineId || !line.isStripBased) return line;
-        if (line.saleUnit === nextUnit) return line;
-        if (nextUnit === "pack") {
-          const maxPacks = Math.floor(
-            line.availableQuantity / line.stripsPerPack,
-          );
-          if (maxPacks < 1) {
-            notify.error(t("scanner.posInsufficientForPack"));
-            return line;
-          }
-          const nextSaleQty = Math.min(Math.max(1, line.saleQuantity), maxPacks);
-          return {
-            ...line,
-            saleUnit: "pack",
-            saleQuantity: nextSaleQty,
-            quantity: nextSaleQty * line.stripsPerPack,
-            unitPriceMinor: line.packSellingPriceMinor,
-            packageUnit: "box",
-            conversionFactor: line.stripsPerPack,
-          };
-        }
-        // Switch to strip
-        const nextSaleQty = Math.min(
-          Math.max(1, line.saleQuantity),
-          line.availableQuantity,
+    const prev = cartRef.current;
+    let errorMsg: string | null = null;
+    const next = prev.map((line) => {
+      if (line.medicineId !== medicineId || !line.isStripBased) return line;
+      if (line.saleUnit === nextUnit) return line;
+      if (nextUnit === "pack") {
+        const maxPacks = Math.floor(
+          line.availableQuantity / line.stripsPerPack,
         );
+        if (maxPacks < 1) {
+          errorMsg = t("scanner.posInsufficientForPack");
+          return line;
+        }
+        const nextSaleQty = Math.min(Math.max(1, line.saleQuantity), maxPacks);
         return {
           ...line,
-          saleUnit: "strip",
+          saleUnit: "pack" as const,
           saleQuantity: nextSaleQty,
-          quantity: nextSaleQty,
-          unitPriceMinor: line.stripSellingPriceMinor,
-          packageUnit: "strip",
-          conversionFactor: 1,
+          quantity: nextSaleQty * line.stripsPerPack,
+          unitPriceMinor: line.packSellingPriceMinor,
+          packageUnit: "box",
+          conversionFactor: line.stripsPerPack,
         };
-      }),
-    );
+      }
+      // Switch to strip
+      const nextSaleQty = Math.min(
+        Math.max(1, line.saleQuantity),
+        line.availableQuantity,
+      );
+      return {
+        ...line,
+        saleUnit: "strip" as const,
+        saleQuantity: nextSaleQty,
+        quantity: nextSaleQty,
+        unitPriceMinor: line.stripSellingPriceMinor,
+        packageUnit: "strip",
+        conversionFactor: 1,
+      };
+    });
+    if (errorMsg) {
+      notify.error(errorMsg);
+      return;
+    }
+    cartRef.current = next;
+    setCart(next);
   };
 
   const grossSubtotalMinor = cart.reduce(
@@ -669,68 +777,89 @@ export default function PosView({
     paymentSettledValid;
 
   const executeSale = (approver?: { email: string; password: string }) => {
-    if (!canCheckout) return;
-    startSubmit(async () => {
-      const idempotencyKey =
-        typeof crypto !== "undefined" && crypto.randomUUID
-          ? `pos-${crypto.randomUUID().slice(0, 32)}`
-          : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (!canCheckout || saleTxGuard.isUnconfirmed) return;
+    void singleFlight.run("execute-sale", () =>
+      new Promise<void>((resolve) => {
+        startSubmit(async () => {
+          try {
+            const idempotencyKey = draftIdempotencyKeyRef.current;
 
-      const res = await createSaleAction({
-        branchId: activeBranchId,
-        customerId: selectedCustomer?._id,
-        payments: parsedPayments,
-        applyCustomerCredit: Boolean(selectedCustomer && applyCustomerCredit),
-        transferOverpaymentToCredit: Boolean(
-          selectedCustomer && transferOverpaymentToCredit && excessMinor > 0,
-        ),
-        allowPartialPayment: Boolean(
-          selectedCustomer && allowPartialPayment && unpaidMinor > 0,
-        ),
-        invoiceDiscountMinor: invDiscMinor,
-        invoiceDiscountType,
-        invoiceDiscountValue: invDiscValue,
-        discountReason: discountReason.trim() || undefined,
-        discountApprover: approver,
-        notes: notes.trim() || undefined,
-        idempotencyKey,
-        items: cart.map((l) => ({
-          medicineId: l.medicineId,
-          quantity: l.quantity,
-          ...(l.isStripBased
-            ? { saleUnit: l.saleUnit, saleQuantity: l.saleQuantity }
-            : {}),
-          discountMinor: canDiscount
-            ? Math.max(0, parseMinor(l.discountMajor) ?? 0)
-            : 0,
-          scannedBarcode: l.scannedBarcode,
-          packageUnit: l.packageUnit,
-          conversionFactor: l.conversionFactor,
-        })),
-      });
+            const res = await safeAction(() =>
+              createSaleAction({
+                branchId: activeBranchId,
+                customerId: selectedCustomer?._id,
+                payments: parsedPayments,
+                applyCustomerCredit: Boolean(
+                  selectedCustomer && applyCustomerCredit,
+                ),
+                transferOverpaymentToCredit: Boolean(
+                  selectedCustomer &&
+                    transferOverpaymentToCredit &&
+                    excessMinor > 0,
+                ),
+                allowPartialPayment: Boolean(
+                  selectedCustomer && allowPartialPayment && unpaidMinor > 0,
+                ),
+                invoiceDiscountMinor: invDiscMinor,
+                invoiceDiscountType,
+                invoiceDiscountValue: invDiscValue,
+                discountReason: discountReason.trim() || undefined,
+                discountApprover: approver,
+                notes: notes.trim() || undefined,
+                idempotencyKey,
+                items: cart.map((l) => ({
+                  medicineId: l.medicineId,
+                  quantity: l.quantity,
+                  ...(l.isStripBased
+                    ? { saleUnit: l.saleUnit, saleQuantity: l.saleQuantity }
+                    : {}),
+                  discountMinor: canDiscount
+                    ? Math.max(0, parseMinor(l.discountMajor) ?? 0)
+                    : 0,
+                  scannedBarcode: l.scannedBarcode,
+                  packageUnit: l.packageUnit,
+                  conversionFactor: l.conversionFactor,
+                })),
+              }),
+            );
 
-      if (!res.ok) return notify.apiError(res.error);
-      setLastReceipt(res.data.data);
-      setCart([]);
-      setSelectedCustomer(null);
-      setApplyCustomerCredit(false);
-      setTransferOverpaymentToCredit(false);
-      setAllowPartialPayment(false);
-      setCustomerSearch("");
-      setCustomerHits([]);
-      setInvoiceDiscountMajor("");
-      setDiscountReason("");
-      setApproverModalOpen(false);
-      setApproverEmail("");
-      setApproverPassword("");
-      setPaymentRows([
-        { paymentMethod: "cash", amountMajor: "", referenceNumber: "" },
-      ]);
-      setNotes("");
-      setLastGs1(null);
-      notify.success(t("pos.saleSuccess"));
-      scanRef.current?.focus();
-    });
+            if (!res.ok) {
+              if (isConnectivityError(res.error)) {
+                // Keep cart + draftIdempotencyKeyRef intact so user can verify status before resubmitting
+                saleTxGuard.markUnconfirmed(idempotencyKey);
+                return;
+              }
+              return notify.apiError(res.error, { isCriticalMutation: true });
+            }
+            saleTxGuard.clearUnconfirmed();
+            setLastReceipt(res.data.data);
+            cartRef.current = [];
+            setCart([]);
+            draftIdempotencyKeyRef.current = makePosIdempotencyKey();
+            setSelectedCustomer(null);
+            setApplyCustomerCredit(false);
+            setTransferOverpaymentToCredit(false);
+            setAllowPartialPayment(false);
+            setCustomerSearch("");
+            setCustomerHits([]);
+            setInvoiceDiscountMajor("");
+            setDiscountReason("");
+            setApproverModalOpen(false);
+            setApproverEmail("");
+            setApproverPassword("");
+            setPaymentRows([
+              { paymentMethod: "cash", amountMajor: "", referenceNumber: "" },
+            ]);
+            setNotes("");
+            setLastGs1(null);
+            notify.success(t("pos.saleSuccess"));
+            scanRef.current?.focus();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const handleCompleteSale = () => {
@@ -755,49 +884,120 @@ export default function PosView({
 
   return (
     <div className="space-y-4 p-4 lg:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <StatusBadge
-            value={shift ? "open" : "closed"}
-            label={
-              shift
-                ? `${t("dashboard.shiftOpen")} · ${shift.branch?.name ?? ""}`
-                : t("pos.openShiftRequired")
-            }
-          />
-          <StatusBadge value="info" label={t("payment.manualMultiMethodBadge")} />
+      {/* A. Sales Invoice Header Card */}
+      <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-main-color/15 px-3 py-1.5 text-xs font-extrabold text-main-color">
+              <FiFileText className="size-4" />
+              {t("pos.draftInvoice")}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
+              <FiCalendar className="size-3.5 text-muted-foreground" />
+              {formatDateTime(invoiceNow, locale)}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
+              <FiMapPin className="size-3.5 text-muted-foreground" />
+              {activeBranchName}
+            </span>
+            {profile?.fullName && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
+                <FiUser className="size-3.5 text-muted-foreground" />
+                {t("pos.receiptCashier")}: {profile.fullName}
+              </span>
+            )}
+            <StatusBadge
+              value={shift ? "open" : "closed"}
+              label={
+                shift ? t("dashboard.shiftOpen") : t("pos.openShiftRequired")
+              }
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(cart.length > 0 || selectedCustomer) && (
+              <AppButton
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={clearDraftInvoice}
+              >
+                <FiRefreshCw className="size-3.5" />
+                {t("pos.clearDraft")}
+              </AppButton>
+            )}
+          </div>
         </div>
+
+        {/* Last Completed Invoice Action Strip */}
         {lastReceipt && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <AppButton variant="outline" size="sm" onClick={printReceipt}>
-              <FiPrinter className="size-4" />
-              {t("app.printReceipt")} ({lastReceipt.invoiceNumber})
-            </AppButton>
-            <a
-              href={`/api/sales/${lastReceipt._id}/pdf?lang=${locale}&format=a4`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1 rounded-xl border border-input bg-background px-2.5 text-xs font-semibold hover:bg-accent"
-            >
-              <FiDownload className="size-3.5" />
-              {t("pdf.a4")}
-            </a>
-            <a
-              href={`/api/sales/${lastReceipt._id}/pdf?lang=${locale}&format=thermal`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1 rounded-xl border border-input bg-background px-2.5 text-xs font-semibold hover:bg-accent"
-            >
-              <FiDownload className="size-3.5" />
-              {t("pdf.thermal")}
-            </a>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 font-semibold text-emerald-900 dark:text-emerald-200">
+              <FiCheckCircle className="size-4 text-emerald-600" />
+              <span>{t("pos.saleSuccess")}</span>
+              <span className="rounded bg-card px-2 py-0.5 font-mono font-bold text-foreground">
+                {lastReceipt.invoiceNumber}
+              </span>
+              <Money minor={lastReceipt.totalMinor} className="font-extrabold" />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <AppButton
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setReceiptDetailOpen(true)}
+              >
+                <FiEye className="size-3.5" />
+                {t("pos.viewDetails")}
+              </AppButton>
+              <AppButton
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={printReceipt}
+              >
+                <FiPrinter className="size-3.5" />
+                {t("app.printReceipt")}
+              </AppButton>
+              <a
+                href={`/api/sales/${lastReceipt._id}/pdf?lang=${locale}&format=a4`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1 rounded-xl border border-input bg-background px-2.5 text-xs font-semibold hover:bg-accent"
+              >
+                <FiDownload className="size-3.5" />
+                {t("pdf.a4")}
+              </a>
+              <a
+                href={`/api/sales/${lastReceipt._id}/pdf?lang=${locale}&format=thermal`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1 rounded-xl border border-input bg-background px-2.5 text-xs font-semibold hover:bg-accent"
+              >
+                <FiDownload className="size-3.5" />
+                {t("pdf.thermal")}
+              </a>
+              <AppButton
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setLastReceipt(null);
+                  clearDraftInvoice();
+                }}
+              >
+                <FiPlus className="size-3.5" />
+                {t("pos.newInvoice")}
+              </AppButton>
+            </div>
           </div>
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Barcode Scanner + Search Results + Cart */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Left: Medicine Search/Scanning + Structured Sales Invoice Items Table */}
         <div className="space-y-4 lg:col-span-8">
+          {/* B. Medicine Search & Barcode Scanning Bar */}
           <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-sm">
             <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-[220px] flex-1">
@@ -809,7 +1009,8 @@ export default function PosView({
                     !unknownScan &&
                     !imageIdentifyOpen &&
                     !quickAddCustOpen &&
-                    !approverModalOpen
+                    !approverModalOpen &&
+                    !receiptDetailOpen
                   }
                   loading={scanLoading}
                   value={search}
@@ -818,6 +1019,13 @@ export default function PosView({
                     if (val.trim().length < 2) setResults([]);
                   }}
                   clearOnScan={false}
+                  enablePartialSearch
+                  partialSearchBranchId={activeBranchId || undefined}
+                  onSelectPartialMatch={(match) => {
+                    setSearch("");
+                    setResults([]);
+                    enqueueScan(match.matchedBarcode);
+                  }}
                   onScan={enqueueScan}
                   onOpenCamera={() => setCameraOpen(true)}
                   placeholder={t("pos.scanPlaceholder")}
@@ -850,7 +1058,16 @@ export default function PosView({
                         {med.brandName}
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
-                        {med.genericName || med.barcode || "—"}
+                        {med.barcode ? (
+                          <span className="font-mono" dir="ltr">
+                            {med.barcode}
+                          </span>
+                        ) : (
+                          med.genericName || "—"
+                        )}
+                        {med.dosageForm
+                          ? ` · ${formatDosageFormLabel(med.dosageForm, t)}`
+                          : ""}
                       </div>
                     </div>
                     <div className="shrink-0 text-end">
@@ -882,11 +1099,28 @@ export default function PosView({
             )}
           </div>
 
-          {/* Cart Table */}
+          {/* C. Structured Sales Invoice Items Table */}
           <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between border-b border-border pb-2.5">
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <FiFileText className="size-4 text-main-color" />
+                <span>{t("pos.invoiceItems")}</span>
+                {cart.length > 0 && (
+                  <span className="rounded-full bg-main-color/15 px-2 py-0.5 text-[11px] font-bold text-main-color">
+                    {t("pos.itemsCount", { count: cart.length })}
+                  </span>
+                )}
+              </div>
+              {cart.length > 0 && (
+                <div className="text-xs text-muted-foreground">
+                  {t("pos.subtotal")}: <Money minor={grossSubtotalMinor} className="font-bold text-foreground" />
+                </div>
+              )}
+            </div>
+
             {cart.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
-                <FiShoppingCart className="size-8 opacity-40" />
+                <FiFileText className="size-8 opacity-40" />
                 <p>{t("pos.cartEmpty")}</p>
               </div>
             ) : (
@@ -897,11 +1131,20 @@ export default function PosView({
                       <th className="px-2 py-2.5 text-start">
                         {t("pos.medicine")}
                       </th>
+                      <th className="hidden px-2 py-2.5 text-start xl:table-cell">
+                        {t("medicine.barcode")}
+                      </th>
+                      <th className="hidden px-2 py-2.5 text-start md:table-cell">
+                        {t("medicine.dosageForm")}
+                      </th>
                       <th className="px-2 py-2.5 text-start">
-                        {t("pos.price")}
+                        {t("pos.packageStripCol")}
                       </th>
                       <th className="px-2 py-2.5 text-center">
                         {t("pos.qty")}
+                      </th>
+                      <th className="px-2 py-2.5 text-start">
+                        {t("pos.price")}
                       </th>
                       {canDiscount && (
                         <th className="px-2 py-2.5 text-start">
@@ -928,8 +1171,12 @@ export default function PosView({
                         line.stripsPerPack,
                         line.isStripBased,
                       );
+                      const remainingBase = Math.max(
+                        0,
+                        line.availableQuantity - line.quantity,
+                      );
                       const remainingAfter = decomposeStockUnits(
-                        Math.max(0, line.availableQuantity - line.quantity),
+                        remainingBase,
                         line.stripsPerPack,
                         line.isStripBased,
                       );
@@ -939,12 +1186,50 @@ export default function PosView({
                         line.quantity % line.conversionFactor === 0
                           ? line.quantity / line.conversionFactor
                           : null;
+                      const formLabel = formatDosageFormLabel(
+                        line.dosageForm,
+                        t,
+                      );
 
                       return (
-                        <tr key={line.medicineId}>
+                        <tr key={line.medicineId} className="align-top">
                           <td className="px-2 py-3 font-semibold">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span>{line.brandName}</span>
+                            <div>{line.brandName}</div>
+                            {line.fefoPreview && line.fefoPreview.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-normal text-muted-foreground">
+                                {line.fefoPreview.map((b) => (
+                                  <span
+                                    key={b.batchId}
+                                    className="rounded border border-border bg-muted/40 px-1 py-0.5 font-mono"
+                                  >
+                                    {b.batchNumber} ·{" "}
+                                    {formatDate(b.expiryDate, locale)}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {remainingBase <= 2 && (
+                              <div className="mt-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                {t("pos.stockWarningLow")}
+                              </div>
+                            )}
+                          </td>
+                          <td className="hidden px-2 py-3 font-mono text-xs text-muted-foreground xl:table-cell" dir="ltr">
+                            {line.scannedBarcode || "—"}
+                          </td>
+                          <td className="hidden px-2 py-3 md:table-cell">
+                            {formLabel ? (
+                              <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+                                {formLabel}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                —
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2 py-3">
+                            <div className="space-y-1">
                               {line.isStripBased ? (
                                 <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-[10px]">
                                   <button
@@ -963,7 +1248,10 @@ export default function PosView({
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      switchLineSaleUnit(line.medicineId, "strip")
+                                      switchLineSaleUnit(
+                                        line.medicineId,
+                                        "strip",
+                                      )
                                     }
                                     className={`cursor-pointer rounded-md px-2 py-0.5 font-bold transition ${
                                       line.saleUnit === "strip"
@@ -975,52 +1263,75 @@ export default function PosView({
                                   </button>
                                 </div>
                               ) : (
-                                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                <span className="inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                                   {line.packageUnit}
                                   {line.conversionFactor > 1
                                     ? ` ×${line.conversionFactor}`
                                     : ""}
                                 </span>
                               )}
-                            </div>
-                            <div className="num text-[11px] font-normal text-muted-foreground">
-                              {line.isStripBased ? (
-                                <span>
-                                  {t("packaging.stockBreakdown", {
-                                    packs: breakdown.completePacks,
-                                    strips: breakdown.looseStrips,
-                                    total: breakdown.totalBaseUnits,
-                                  })}{" "}
-                                  →{" "}
-                                  <strong className="text-foreground">
-                                    {t("packaging.afterSale", {
-                                      packs: remainingAfter.completePacks,
-                                      strips: remainingAfter.looseStrips,
-                                    })}
-                                  </strong>
-                                </span>
-                              ) : (
-                                <>
-                                  {t("pos.available")}: {line.availableQuantity}
-                                  {packCount !== null
-                                    ? ` · ${packCount} ${line.packageUnit} = ${line.quantity} ${t("scanner.baseUnits")}`
-                                    : ""}
-                                </>
-                              )}
-                            </div>
-                            {line.fefoPreview && line.fefoPreview.length > 0 && (
-                              <div className="mt-0.5 flex flex-wrap gap-1 text-[10px] font-normal text-muted-foreground">
-                                {line.fefoPreview.map((b) => (
-                                  <span
-                                    key={b.batchId}
-                                    className="rounded border border-border bg-muted/40 px-1 py-0.5 font-mono"
-                                  >
-                                    {b.batchNumber} ·{" "}
-                                    {formatDate(b.expiryDate, locale)}
+                              <div className="num text-[11px] font-normal text-muted-foreground">
+                                {line.isStripBased ? (
+                                  <span>
+                                    {t("packaging.stockBreakdown", {
+                                      packs: breakdown.completePacks,
+                                      strips: breakdown.looseStrips,
+                                      total: breakdown.totalBaseUnits,
+                                    })}{" "}
+                                    →{" "}
+                                    <strong className="text-foreground">
+                                      {t("packaging.afterSale", {
+                                        packs: remainingAfter.completePacks,
+                                        strips: remainingAfter.looseStrips,
+                                      })}
+                                    </strong>
                                   </span>
-                                ))}
+                                ) : (
+                                  <>
+                                    {t("pos.available")}: {line.availableQuantity}
+                                    {packCount !== null
+                                      ? ` · ${packCount} ${line.packageUnit} = ${line.quantity} ${t("scanner.baseUnits")}`
+                                      : ""}
+                                  </>
+                                )}
                               </div>
-                            )}
+                            </div>
+                          </td>
+                          <td className="px-2 py-3">
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => updateQty(line.medicineId, -1)}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border hover:bg-muted"
+                              >
+                                <FiMinus className="size-3.5" />
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                dir="ltr"
+                                aria-label={t("pos.qty")}
+                                value={
+                                  line.isStripBased
+                                    ? line.saleQuantity
+                                    : line.quantity
+                                }
+                                onChange={(e) =>
+                                  setExactSaleQty(
+                                    line.medicineId,
+                                    e.target.value,
+                                  )
+                                }
+                                className="num h-7 w-12 rounded-lg border border-input bg-background text-center text-xs font-bold outline-none focus:border-ring"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => updateQty(line.medicineId, 1)}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border hover:bg-muted"
+                              >
+                                <FiPlus className="size-3.5" />
+                              </button>
+                            </div>
                           </td>
                           <td className="px-2 py-3">
                             <Money minor={line.unitPriceMinor} />
@@ -1032,29 +1343,6 @@ export default function PosView({
                                   : t("packaging.packUnit")}
                               </div>
                             )}
-                          </td>
-                          <td className="px-2 py-3">
-                            <div className="flex items-center justify-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => updateQty(line.medicineId, -1)}
-                                className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border hover:bg-muted"
-                              >
-                                <FiMinus className="size-3.5" />
-                              </button>
-                              <span className="num w-8 text-center font-bold">
-                                {line.isStripBased
-                                  ? line.saleQuantity
-                                  : line.quantity}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => updateQty(line.medicineId, 1)}
-                                className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-border hover:bg-muted"
-                              >
-                                <FiPlus className="size-3.5" />
-                              </button>
-                            </div>
                           </td>
                           {canDiscount && (
                             <td className="px-2 py-3">
@@ -1077,7 +1365,7 @@ export default function PosView({
                               />
                             </td>
                           )}
-                          <td className="px-2 py-3 text-end">
+                          <td className="px-2 py-3 text-end font-bold">
                             <Money minor={lineTotal} />
                           </td>
                           <td className="px-2 py-3 text-end">
@@ -1105,9 +1393,19 @@ export default function PosView({
           </div>
         </div>
 
-        {/* Right: Cash-Only Checkout Panel */}
+        {/* Right: Invoice Summary & Payment Finalization Panel */}
         <div className="lg:col-span-4">
           <div className="sticky top-4 space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
+              <span className="text-sm font-bold text-foreground">
+                {t("pos.invoiceSummary")}
+              </span>
+              <StatusBadge
+                value="info"
+                label={t("payment.manualMultiMethodBadge")}
+              />
+            </div>
+
             {/* Customer Selector / Quick Create */}
             <div className="space-y-2 border-b border-border pb-3">
               <div className="flex items-center justify-between">
@@ -1120,6 +1418,7 @@ export default function PosView({
                     type="button"
                     onClick={() => {
                       setNewCustPhone(customerSearch.trim());
+                      setNewCustType("individual");
                       setQuickAddCustOpen(true);
                     }}
                     className="cursor-pointer text-[11px] font-semibold text-main-color hover:underline"
@@ -1133,7 +1432,7 @@ export default function PosView({
                 <div className="space-y-1.5 rounded-xl border border-main-color/40 bg-main-color/10 px-3 py-2 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 truncate font-bold">
+                      <div className="flex flex-wrap items-center gap-1.5 font-bold">
                         {selectedCustomer.customerCode && (
                           <span className="rounded bg-main-color/20 px-1.5 py-0.5 font-mono text-[10px]">
                             #{selectedCustomer.customerCode}
@@ -1142,8 +1441,16 @@ export default function PosView({
                         <span className="truncate">
                           {selectedCustomer.name || selectedCustomer.phone}
                         </span>
+                        <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-semibold text-foreground">
+                          {t(
+                            `customer.type.${selectedCustomer.customerType ?? "individual"}`,
+                          )}
+                        </span>
                       </div>
-                      <div className="font-mono text-[11px] text-muted-foreground" dir="ltr">
+                      <div
+                        className="font-mono text-[11px] text-muted-foreground"
+                        dir="ltr"
+                      >
                         {selectedCustomer.phone}
                       </div>
                     </div>
@@ -1193,7 +1500,7 @@ export default function PosView({
                     className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
                   />
                   {customerHits.length > 0 && (
-                    <div className="absolute z-30 mt-1 max-h-40 w-full overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg">
+                    <div className="absolute z-30 mt-1 max-h-44 w-full overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg">
                       {customerHits.map((c) => (
                         <button
                           key={c._id}
@@ -1203,12 +1510,22 @@ export default function PosView({
                             setCustomerSearch("");
                             setCustomerHits([]);
                           }}
-                          className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-start text-xs hover:bg-muted"
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs hover:bg-muted"
                         >
-                          <span className="truncate font-semibold">
-                            {c.name || "—"}
-                          </span>
-                          <span className="font-mono text-[11px] text-muted-foreground" dir="ltr">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate font-semibold">
+                              {c.name || "—"}
+                            </span>
+                            <span className="shrink-0 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px]">
+                              {t(
+                                `customer.type.${c.customerType ?? "individual"}`,
+                              )}
+                            </span>
+                          </div>
+                          <span
+                            className="shrink-0 font-mono text-[11px] text-muted-foreground"
+                            dir="ltr"
+                          >
                             {c.phone}
                           </span>
                         </button>
@@ -1224,8 +1541,17 @@ export default function PosView({
                 <span className="text-muted-foreground">
                   {t("pos.subtotal")}
                 </span>
-                <Money minor={subtotalMinor} />
+                <Money minor={grossSubtotalMinor} />
               </div>
+
+              {totalDiscountMinor > 0 && (
+                <div className="flex items-center justify-between text-xs text-amber-700 dark:text-amber-300">
+                  <span>{t("pos.totalDiscounts")}</span>
+                  <span>
+                    -<Money minor={totalDiscountMinor} />
+                  </span>
+                </div>
+              )}
 
               {canDiscount && (
                 <div className="space-y-1.5">
@@ -1553,9 +1879,26 @@ export default function PosView({
               className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
             />
 
+            {saleTxGuard.isUnconfirmed && (
+              <UnconfirmedTransactionAlert
+                verifying={saleTxGuard.verifying}
+                onVerify={() =>
+                  void saleTxGuard.verify({
+                    onAlreadyCompleted: (result) => {
+                      if (result.sale) {
+                        setLastReceipt(result.sale);
+                      }
+                      clearDraftInvoice();
+                    },
+                  })
+                }
+                onDismiss={saleTxGuard.clearUnconfirmed}
+              />
+            )}
+
             <AppButton
               className="h-12 w-full text-base"
-              disabled={!canCheckout}
+              disabled={!canCheckout || saleTxGuard.isUnconfirmed}
               loading={submitting}
               onClick={handleCompleteSale}
             >
@@ -1668,6 +2011,28 @@ export default function PosView({
         <form onSubmit={handleQuickCreateCustomer} className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-semibold">
+              {t("customer.typeLabel")} *
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(["individual", "institution"] as CustomerType[]).map((ct) => (
+                <button
+                  key={ct}
+                  type="button"
+                  onClick={() => setNewCustType(ct)}
+                  aria-pressed={newCustType === ct}
+                  className={`h-10 cursor-pointer rounded-xl border px-3 text-xs font-bold transition ${
+                    newCustType === ct
+                      ? "border-main-color bg-main-color/15 text-main-color ring-1 ring-main-color/30"
+                      : "border-input bg-background text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  {t(`customer.type.${ct}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
               {t("customer.phone")} *
             </label>
             <input
@@ -1712,6 +2077,139 @@ export default function PosView({
             </AppButton>
           </div>
         </form>
+      </Modal>
+
+      {/* Completed Sales Invoice Details Modal */}
+      <Modal
+        open={receiptDetailOpen && !!lastReceipt}
+        onClose={() => setReceiptDetailOpen(false)}
+        title={`${t("sales.invoiceDetail")} — ${lastReceipt?.invoiceNumber ?? ""}`}
+        size="lg"
+      >
+        {lastReceipt && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3">
+              <div className="space-y-0.5">
+                <div className="font-bold">
+                  {lastReceipt.branch?.name || activeBranchName} ·{" "}
+                  {lastReceipt.cashier?.fullName || profile?.fullName || "—"}
+                </div>
+                <div className="text-muted-foreground">
+                  {formatDateTime(lastReceipt.soldAt, locale)}
+                </div>
+                {lastReceipt.customer && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="font-semibold text-foreground">
+                      {lastReceipt.customer.name || lastReceipt.customer.phone}
+                    </span>
+                    <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-semibold">
+                      {t(
+                        `customer.type.${lastReceipt.customer.customerType ?? "individual"}`,
+                      )}
+                    </span>
+                    <span className="font-mono text-muted-foreground" dir="ltr">
+                      {lastReceipt.customer.phone}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <StatusBadge value={lastReceipt.status} />
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-start">
+                <thead>
+                  <tr className="border-b border-border text-muted-foreground">
+                    <th className="py-2 text-start">{t("pos.medicine")}</th>
+                    <th className="py-2 text-center">{t("pos.qty")}</th>
+                    <th className="py-2 text-end">{t("pos.price")}</th>
+                    <th className="py-2 text-end">{t("pos.lineTotal")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {lastReceipt.items?.map((it) => (
+                    <tr key={it._id}>
+                      <td className="py-2 font-semibold">{it.medicineName}</td>
+                      <td className="num py-2 text-center">
+                        {(it.stripsPerPackSnapshot ?? 1) >= 2 && it.saleUnit
+                          ? `${it.saleQuantity ?? it.quantity} ${
+                              it.saleUnit === "strip"
+                                ? t("packaging.stripUnit")
+                                : t("packaging.packUnit")
+                            }`
+                          : it.quantity}
+                      </td>
+                      <td className="py-2 text-end">
+                        <Money
+                          minor={
+                            it.saleUnitPriceMinor ??
+                            it.unitSellingPriceMinor ??
+                            it.unitPriceMinor
+                          }
+                        />
+                      </td>
+                      <td className="py-2 text-end font-bold">
+                        <Money minor={it.lineTotalMinor} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="space-y-1.5 border-t border-border pt-3">
+              <div className="flex justify-between text-sm font-bold">
+                <span>{t("pos.totalDue")}</span>
+                <Money minor={lastReceipt.totalMinor} />
+              </div>
+              {lastReceipt.payments?.map((p, idx) => (
+                <div
+                  key={idx}
+                  className="flex justify-between text-muted-foreground"
+                >
+                  <span>{t(`status.${p.paymentMethod}`)}</span>
+                  <Money minor={p.amountMinor} />
+                </div>
+              ))}
+              {(lastReceipt.creditAppliedMinor ?? 0) > 0 && (
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                  <span>{t("pos.creditApplied")}</span>
+                  <Money minor={lastReceipt.creditAppliedMinor ?? 0} />
+                </div>
+              )}
+              {(lastReceipt.unpaidMinor ?? 0) > 0 && (
+                <div className="flex justify-between font-semibold text-red-700 dark:text-red-300">
+                  <span>{t("pos.remainingToDebt")}</span>
+                  <Money minor={lastReceipt.unpaidMinor ?? 0} />
+                </div>
+              )}
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <AppButton variant="outline" size="sm" onClick={printReceipt}>
+                  <FiPrinter className="size-3.5" />
+                  {t("app.printReceipt")}
+                </AppButton>
+                <a
+                  href={`/api/sales/${lastReceipt._id}/pdf?lang=${locale}&format=a4`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-input bg-background px-3 text-xs font-semibold hover:bg-accent"
+                >
+                  <FiDownload className="size-3.5" />
+                  {t("pdf.exportA4")}
+                </a>
+                <a
+                  href={`/api/sales/${lastReceipt._id}/pdf?lang=${locale}&format=thermal`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-input bg-background px-3 text-xs font-semibold hover:bg-accent"
+                >
+                  <FiDownload className="size-3.5" />
+                  {t("pdf.exportThermal")}
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* 80mm Thermal Print Receipt (hidden on screen, revealed on print) */}

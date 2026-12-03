@@ -12,6 +12,7 @@ import {
   setUnread,
 } from "@/redux/store/slices/uiSlice";
 import SessionGuard from "@/components/session-guard/SessionGuard";
+import NetworkStatusProvider from "@/components/network/NetworkStatusProvider";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
 import type { Dict } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/format";
@@ -63,8 +64,10 @@ export default function Providers({
     <LocaleProvider locale={locale} dict={dict}>
       <SessionProvider refetchInterval={60} refetchOnWindowFocus>
         <Provider store={store}>
-          <SessionGuard sessionExpired={sessionExpired} />
-          {children}
+          <NetworkStatusProvider>
+            <SessionGuard sessionExpired={sessionExpired} />
+            {children}
+          </NetworkStatusProvider>
         </Provider>
       </SessionProvider>
     </LocaleProvider>

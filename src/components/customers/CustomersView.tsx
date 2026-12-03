@@ -17,8 +17,12 @@ import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
+import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
+import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { formatDateTime } from "@/lib/format";
+import { makeIdempotencyKey } from "@/lib/idempotency";
 import { parseMinor } from "@/lib/money";
 import { useAppSelector } from "@/redux/store/hooks";
 import {
@@ -31,8 +35,10 @@ import {
   updateCustomerAction,
 } from "@/services/actions/customers.action";
 import { notify } from "@/services/utils/helpers/alerts";
+import { isConnectivityError } from "@/services/utils/httpError";
+import { safeAction } from "@/services/utils/safeAction";
 import type { Paginated } from "@/services/types/api_interface";
-import type { PaymentMethod } from "@/services/types/enums";
+import type { CustomerType, PaymentMethod } from "@/services/types/enums";
 import type {
   Customer,
   CustomerLedgerPayload,
@@ -58,12 +64,21 @@ export default function CustomersView({
   const [balanceFilter, setBalanceFilter] = useState<"all" | "debt" | "credit">(
     "all",
   );
+  const [customerTypeFilter, setCustomerTypeFilter] = useState<
+    "" | CustomerType
+  >("");
   const [pending, startTransition] = useTransition();
+  const singleFlight = useSingleFlight();
+  const collectTxGuard = useTransactionGuard("customer_collection");
+  const adjustTxGuard = useTransactionGuard("customer_adjustment");
+  const collectKeyRef = useRef<string>(makeIdempotencyKey("col"));
+  const adjustKeyRef = useRef<string>(makeIdempotencyKey("adj"));
   const first = useRef(true);
 
   const [modal, setModal] = useState<"create" | Customer | null>(null);
   const [phone, setPhone] = useState("");
   const [name, setName] = useState("");
+  const [customerType, setCustomerType] = useState<CustomerType>("individual");
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
   const [history, setHistory] = useState<CustomerSalesHistory | null>(null);
@@ -96,6 +111,7 @@ export default function CustomersView({
         limit: 25,
         search: search || undefined,
         balanceFilter: balanceFilter === "all" ? undefined : balanceFilter,
+        customerType: customerTypeFilter || undefined,
       });
       if (res.ok) setData(res.data.data);
       else notify.apiError(res.error);
@@ -109,11 +125,12 @@ export default function CustomersView({
     }
     refresh(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, search, balanceFilter]);
+  }, [page, search, balanceFilter, customerTypeFilter]);
 
   const openCreate = () => {
     setPhone("");
     setName("");
+    setCustomerType("individual");
     setAddress("");
     setNotes("");
     setModal("create");
@@ -122,6 +139,7 @@ export default function CustomersView({
   const openEdit = (c: Customer) => {
     setPhone(c.phone);
     setName(c.name ?? "");
+    setCustomerType(c.customerType ?? "individual");
     setAddress(c.address ?? "");
     setNotes(c.notes ?? "");
     setModal(c);
@@ -151,36 +169,49 @@ export default function CustomersView({
     setCollectMethod("cash");
     setCollectRef("");
     setCollectNote("");
+    collectKeyRef.current = makeIdempotencyKey("col");
+    collectTxGuard.clearUnconfirmed();
   };
 
   const onSave = (e: React.FormEvent) => {
     e.preventDefault();
-    startTransition(async () => {
-      const payload = {
-        phone: phone.trim(),
-        name: name.trim() || undefined,
-        address: address.trim() || undefined,
-        notes: notes.trim() || undefined,
-      };
-      const res =
-        modal === "create"
-          ? await createCustomerAction(payload)
-          : modal
-            ? await updateCustomerAction(modal._id, payload)
-            : null;
-      if (!res) return;
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(
-        modal === "create" ? t("app.createdSuccess") : t("app.updatedSuccess"),
-      );
-      setModal(null);
-      refresh();
-    });
+    void singleFlight.run("save-customer", () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const payload = {
+              phone: phone.trim(),
+              name: name.trim() || undefined,
+              customerType,
+              address: address.trim() || undefined,
+              notes: notes.trim() || undefined,
+            };
+            const res =
+              modal === "create"
+                ? await createCustomerAction(payload)
+                : modal
+                  ? await updateCustomerAction(modal._id, payload)
+                  : null;
+            if (!res) return;
+            if (!res.ok) return notify.apiError(res.error);
+            notify.success(
+              modal === "create"
+                ? t("app.createdSuccess")
+                : t("app.updatedSuccess"),
+            );
+            setModal(null);
+            refresh();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const onCollectSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!collectTarget) return;
+    if (!collectTarget || collectTxGuard.isUnconfirmed) return;
     const amountMinor = parseMinor(collectAmountMajor) ?? 0;
     if (amountMinor <= 0) {
       notify.error(t("val.positiveMoney"));
@@ -190,46 +221,86 @@ export default function CustomersView({
       notify.error(t("val.selectBranch"));
       return;
     }
-    startTransition(async () => {
-      const res = await recordCustomerCollectionAction(collectTarget._id, {
-        branchId: collectBranchId,
-        amountMinor,
-        paymentMethod: collectMethod,
-        referenceNumber: collectRef.trim() || undefined,
-        note: collectNote.trim() || undefined,
-      });
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("customer.collectionSuccess"));
-      setCollectTarget(null);
-      refresh();
-      if (ledger && ledger.customer._id === collectTarget._id) {
-        openLedger(collectTarget);
-      }
-    });
+    void singleFlight.run(`collect:${collectTarget._id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const idempotencyKey = collectKeyRef.current;
+            const res = await safeAction(() =>
+              recordCustomerCollectionAction(collectTarget._id, {
+                branchId: collectBranchId,
+                amountMinor,
+                paymentMethod: collectMethod,
+                referenceNumber: collectRef.trim() || undefined,
+                note: collectNote.trim() || undefined,
+                idempotencyKey,
+              }),
+            );
+            if (!res.ok) {
+              if (isConnectivityError(res.error)) {
+                collectTxGuard.markUnconfirmed(idempotencyKey);
+                return;
+              }
+              return notify.apiError(res.error, { isCriticalMutation: true });
+            }
+            collectTxGuard.clearUnconfirmed();
+            collectKeyRef.current = makeIdempotencyKey("col");
+            notify.success(t("customer.collectionSuccess"));
+            setCollectTarget(null);
+            refresh();
+            if (ledger && ledger.customer._id === collectTarget._id) {
+              openLedger(collectTarget);
+            }
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const onAdjustSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adjustTarget) return;
+    if (!adjustTarget || adjustTxGuard.isUnconfirmed) return;
     const absMinor = parseMinor(adjustAmountMajor) ?? 0;
     if (absMinor <= 0) {
       notify.error(t("val.positiveMoney"));
       return;
     }
     const deltaMinor = adjustDirection === "credit" ? absMinor : -absMinor;
-    startTransition(async () => {
-      const res = await adjustCustomerBalanceAction(adjustTarget._id, {
-        deltaMinor,
-        reason: adjustReason.trim(),
-        branchId: selectedBranchId || branches[0]?._id || undefined,
-      });
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("app.updatedSuccess"));
-      setAdjustTarget(null);
-      setAdjustAmountMajor("");
-      setAdjustReason("");
-      refresh();
-    });
+    void singleFlight.run(`adjust:${adjustTarget._id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const idempotencyKey = adjustKeyRef.current;
+            const res = await safeAction(() =>
+              adjustCustomerBalanceAction(adjustTarget._id, {
+                deltaMinor,
+                reason: adjustReason.trim(),
+                branchId: selectedBranchId || branches[0]?._id || undefined,
+                idempotencyKey,
+              }),
+            );
+            if (!res.ok) {
+              if (isConnectivityError(res.error)) {
+                adjustTxGuard.markUnconfirmed(idempotencyKey);
+                return;
+              }
+              return notify.apiError(res.error, { isCriticalMutation: true });
+            }
+            adjustTxGuard.clearUnconfirmed();
+            adjustKeyRef.current = makeIdempotencyKey("adj");
+            notify.success(t("app.updatedSuccess"));
+            setAdjustTarget(null);
+            setAdjustAmountMajor("");
+            setAdjustReason("");
+            refresh();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const columns: Column<Customer>[] = [
@@ -258,6 +329,24 @@ export default function CustomersView({
       key: "name",
       header: t("customer.name"),
       cell: (c) => c.name || "—",
+    },
+    {
+      key: "customerType",
+      header: t("customer.typeLabel"),
+      cell: (c) => {
+        const cType = c.customerType ?? "individual";
+        return (
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+              cType === "institution"
+                ? "border-sky-500/30 bg-sky-500/15 text-sky-800 dark:text-sky-300"
+                : "border-border bg-muted/60 text-foreground"
+            }`}
+          >
+            {t(`customer.type.${cType}`)}
+          </span>
+        );
+      },
     },
     {
       key: "balance",
@@ -372,6 +461,21 @@ export default function CustomersView({
                   { value: "credit", label: t("customer.filterCredit") },
                 ]}
               />
+              <FilterSelect
+                value={customerTypeFilter}
+                onChange={(v) => {
+                  setPage(1);
+                  setCustomerTypeFilter((v || "") as "" | CustomerType);
+                }}
+                allLabel={t("customer.typeAll")}
+                options={[
+                  { value: "individual", label: t("customer.type.individual") },
+                  {
+                    value: "institution",
+                    label: t("customer.type.institution"),
+                  },
+                ]}
+              />
             </div>
             <AppButton onClick={openCreate}>
               <FiPlus className="size-4" />
@@ -400,6 +504,28 @@ export default function CustomersView({
               <strong className="font-mono">#{modal.customerCode}</strong>
             </div>
           )}
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              {t("customer.typeLabel")} *
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(["individual", "institution"] as CustomerType[]).map((ct) => (
+                <button
+                  key={ct}
+                  type="button"
+                  onClick={() => setCustomerType(ct)}
+                  aria-pressed={customerType === ct}
+                  className={`h-10 cursor-pointer rounded-xl border px-3 text-xs font-bold transition ${
+                    customerType === ct
+                      ? "border-main-color bg-main-color/15 text-main-color ring-1 ring-main-color/30"
+                      : "border-input bg-background text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  {t(`customer.type.${ct}`)}
+                </button>
+              ))}
+            </div>
+          </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">
               {t("customer.phone")} *
@@ -469,12 +595,17 @@ export default function CustomersView({
           <div className="space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3">
               <div>
-                <div className="flex items-center gap-2 font-bold">
+                <div className="flex flex-wrap items-center gap-2 font-bold">
                   {ledger.customer.customerCode && (
                     <span className="rounded bg-main-color/15 px-1.5 py-0.5 font-mono">
                       #{ledger.customer.customerCode}
                     </span>
                   )}
+                  <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-semibold">
+                    {t(
+                      `customer.type.${ledger.customer.customerType ?? "individual"}`,
+                    )}
+                  </span>
                   <span dir="ltr" className="font-mono">
                     {ledger.customer.phone}
                   </span>
@@ -699,15 +830,41 @@ export default function CustomersView({
                 className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
               />
             </div>
+            {collectTxGuard.isUnconfirmed && (
+              <UnconfirmedTransactionAlert
+                verifying={collectTxGuard.verifying}
+                onVerify={() =>
+                  void collectTxGuard.verify({
+                    onAlreadyCompleted: () => {
+                      collectKeyRef.current = makeIdempotencyKey("col");
+                      const target = collectTarget;
+                      setCollectTarget(null);
+                      refresh();
+                      if (ledger && target && ledger.customer._id === target._id) {
+                        openLedger(target);
+                      }
+                    },
+                  })
+                }
+                onDismiss={collectTxGuard.clearUnconfirmed}
+              />
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <AppButton
                 type="button"
                 variant="outline"
-                onClick={() => setCollectTarget(null)}
+                onClick={() => {
+                  collectTxGuard.clearUnconfirmed();
+                  setCollectTarget(null);
+                }}
               >
                 {t("app.cancel")}
               </AppButton>
-              <AppButton type="submit" loading={pending}>
+              <AppButton
+                type="submit"
+                loading={pending}
+                disabled={collectTxGuard.isUnconfirmed}
+              >
                 {t("customer.confirmCollection")}
               </AppButton>
             </div>
@@ -768,15 +925,39 @@ export default function CustomersView({
                 className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs"
               />
             </div>
+            {adjustTxGuard.isUnconfirmed && (
+              <UnconfirmedTransactionAlert
+                verifying={adjustTxGuard.verifying}
+                onVerify={() =>
+                  void adjustTxGuard.verify({
+                    onAlreadyCompleted: () => {
+                      adjustKeyRef.current = makeIdempotencyKey("adj");
+                      setAdjustTarget(null);
+                      setAdjustAmountMajor("");
+                      setAdjustReason("");
+                      refresh();
+                    },
+                  })
+                }
+                onDismiss={adjustTxGuard.clearUnconfirmed}
+              />
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <AppButton
                 type="button"
                 variant="outline"
-                onClick={() => setAdjustTarget(null)}
+                onClick={() => {
+                  adjustTxGuard.clearUnconfirmed();
+                  setAdjustTarget(null);
+                }}
               >
                 {t("app.cancel")}
               </AppButton>
-              <AppButton type="submit" loading={pending}>
+              <AppButton
+                type="submit"
+                loading={pending}
+                disabled={adjustTxGuard.isUnconfirmed}
+              >
                 {t("app.confirm")}
               </AppButton>
             </div>

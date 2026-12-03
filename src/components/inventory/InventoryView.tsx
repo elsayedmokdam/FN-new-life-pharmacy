@@ -146,6 +146,7 @@ export default function InventoryView({
       return;
     }
     if (tab !== "stock") return;
+    let cancelled = false;
     startTransition(async () => {
       const res = await getInventoryAction({
         page: stockPage,
@@ -153,12 +154,17 @@ export default function InventoryView({
         search: search || undefined,
         branchId: selectedBranchId || undefined,
       });
+      if (cancelled) return;
       if (res.ok) setStock(res.data.data);
       else notify.apiError(res.error);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [tab, stockPage, search, selectedBranchId]);
 
   useEffect(() => {
+    let cancelled = false;
     if (tab === "batches") {
       startTransition(async () => {
         const res = await getBatchesAction({
@@ -166,6 +172,7 @@ export default function InventoryView({
           limit: 25,
           branchId: selectedBranchId || undefined,
         });
+        if (cancelled) return;
         if (res.ok) setBatches(res.data.data);
         else notify.apiError(res.error);
       });
@@ -176,6 +183,7 @@ export default function InventoryView({
           limit: 25,
           branchId: selectedBranchId || undefined,
         });
+        if (cancelled) return;
         if (res.ok) setMovements(res.data.data);
         else notify.apiError(res.error);
       });
@@ -184,6 +192,7 @@ export default function InventoryView({
         const res = await getLowStockAlertsAction({
           branchId: selectedBranchId || undefined,
         });
+        if (cancelled) return;
         if (res.ok) setLowStock(res.data.data);
         else notify.apiError(res.error);
       });
@@ -193,6 +202,7 @@ export default function InventoryView({
           days: 90,
           branchId: selectedBranchId || undefined,
         });
+        if (cancelled) return;
         if (res.ok) setExpiry(res.data.data);
         else notify.apiError(res.error);
       });
@@ -203,10 +213,14 @@ export default function InventoryView({
           limit: 100,
           branchId: selectedBranchId || undefined,
         });
+        if (cancelled) return;
         if (res.ok) setDead(res.data.data);
         else notify.apiError(res.error);
       });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [tab, batchPage, movPage, deadDays, selectedBranchId, isOwner]);
 
   const onSubmitAdjustment = (e: React.FormEvent) => {

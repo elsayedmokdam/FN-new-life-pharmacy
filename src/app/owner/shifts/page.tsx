@@ -36,7 +36,7 @@ export default async function OwnerShiftsPage() {
       <PageHeader
         icon={<FiClock className="size-5" />}
         title={t("shift.title")}
-        subtitle={t("app.cashOnlyBadge")}
+        // subtitle={t("app.cashOnlyBadge")}
       />
       <ShiftsView
         initialShift={shiftRes && shiftRes.ok ? shiftRes.data.data : null}

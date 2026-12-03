@@ -12,6 +12,13 @@ import Modal from "@/components/shared/modal/Modal";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Money from "@/components/shared/money/Money";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
+import {
+  getDosageFormOptions,
+  getPackagingTypeOptions,
+  normalizeDosageFormClient,
+  normalizePackagingTypeClient,
+} from "@/lib/dosageForm";
 import { minorToInput, parseMinor } from "@/lib/money";
 import {
   computeStripPriceMinor,
@@ -53,18 +60,6 @@ function getCatalogId(c: ReferenceCatalogEntry | OcrCatalogMatch): string {
   return "_id" in c ? c._id : c.catalogId;
 }
 
-const PACKAGING_OPTIONS: PackagingType[] = [
-  "whole_pack",
-  "strip_pack",
-  "bottle",
-  "tube",
-  "ampoule",
-  "vial",
-  "sachet",
-  "suppository",
-  "other",
-];
-
 function UnifiedMedicineReviewForm({
   request,
   onClose,
@@ -80,6 +75,7 @@ function UnifiedMedicineReviewForm({
 }) {
   const { t } = useT();
   const [pending, startTransition] = useTransition();
+  const singleFlight = useSingleFlight();
 
   const existingMed = request.tenantMedicine ?? null;
   const matches = request.catalogMatches ?? [];
@@ -93,10 +89,11 @@ function UnifiedMedicineReviewForm({
         stripsPerPack: existingMed.isStripBased
           ? Math.max(2, existingMed.stripsPerPack ?? 2)
           : 1,
-        packagingType: (existingMed.packagingType ??
-          (existingMed.isStripBased
-            ? "strip_pack"
-            : "whole_pack")) as PackagingType,
+        packagingType: normalizePackagingTypeClient(
+          existingMed.packagingType,
+          existingMed.dosageForm,
+          existingMed.isStripBased,
+        ),
       };
     }
     if (singleMatch) {
@@ -109,10 +106,11 @@ function UnifiedMedicineReviewForm({
           stripsPerPack: singleMatch.isStripBased
             ? Math.max(2, singleMatch.stripsPerPack ?? 2)
             : 1,
-          packagingType: (singleMatch.packagingType ??
-            (singleMatch.isStripBased
-              ? "strip_pack"
-              : "whole_pack")) as PackagingType,
+          packagingType: normalizePackagingTypeClient(
+            singleMatch.packagingType,
+            singleMatch.dosageForm,
+            singleMatch.isStripBased,
+          ),
         };
       }
       return inferDefaultPackaging({
@@ -152,10 +150,11 @@ function UnifiedMedicineReviewForm({
     existingMed?.manufacturer || singleMatch?.manufacturer || "",
   );
   const [dosageForm, setDosageForm] = useState(
-    existingMed?.dosageForm ||
-      singleMatch?.dosageForm ||
-      request.initialDosageForm ||
-      "",
+    normalizeDosageFormClient(
+      existingMed?.dosageForm ||
+        singleMatch?.dosageForm ||
+        request.initialDosageForm,
+    ) || "Tablet",
   );
   const [concentration, setConcentration] = useState(
     existingMed?.concentration ||
@@ -210,7 +209,7 @@ function UnifiedMedicineReviewForm({
     setBrandNameAr(c.nameAr || "");
     setActiveIngredient(c.activeIngredient || "");
     setManufacturer(c.manufacturer || "");
-    setDosageForm(c.dosageForm || "");
+    setDosageForm(normalizeDosageFormClient(c.dosageForm) || "Tablet");
     setConcentration(c.strength || "");
     setBarcode(c.barcode || request.barcode || "");
     setSellingPriceMajor(
@@ -226,8 +225,11 @@ function UnifiedMedicineReviewForm({
             stripsPerPack: c.isStripBased
               ? Math.max(2, c.stripsPerPack ?? 2)
               : 1,
-            packagingType: (c.packagingType ??
-              (c.isStripBased ? "strip_pack" : "whole_pack")) as PackagingType,
+            packagingType: normalizePackagingTypeClient(
+              c.packagingType,
+              c.dosageForm,
+              c.isStripBased,
+            ),
           }
         : inferDefaultPackaging({
             nameEn: c.nameEn,
@@ -271,52 +273,62 @@ function UnifiedMedicineReviewForm({
       return;
     }
 
-    startTransition(async () => {
-      const sellingMinor = sellingPriceMajor.trim()
-        ? (parseMinor(sellingPriceMajor) ?? 0)
-        : undefined;
-      const purchaseMinor = purchasePriceMajor.trim()
-        ? (parseMinor(purchasePriceMajor) ?? 0)
-        : undefined;
-      const stripSellMinor =
-        isStripBased && stripSellingPriceMajor.trim()
-          ? (parseMinor(stripSellingPriceMajor) ?? null)
-          : null;
+    void singleFlight.run("confirm-link-medicine", () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const sellingMinor = sellingPriceMajor.trim()
+              ? (parseMinor(sellingPriceMajor) ?? 0)
+              : undefined;
+            const purchaseMinor = purchasePriceMajor.trim()
+              ? (parseMinor(purchasePriceMajor) ?? 0)
+              : undefined;
+            const stripSellMinor =
+              isStripBased && stripSellingPriceMajor.trim()
+                ? (parseMinor(stripSellingPriceMajor) ?? null)
+                : null;
 
-      const res = await confirmLinkCatalogMedicineAction({
-        existingMedicineId: existingMed?._id || undefined,
-        catalogRefId: selectedCatalogId || undefined,
-        brandName: brandName.trim(),
-        brandNameAr: brandNameAr.trim() || undefined,
-        genericName: genericName.trim() || undefined,
-        activeIngredient: activeIngredient.trim() || undefined,
-        manufacturer: manufacturer.trim() || undefined,
-        dosageForm: dosageForm.trim() || undefined,
-        concentration: concentration.trim() || undefined,
-        packageSize: packageSize.trim() || undefined,
-        unitOfMeasurement: unitOfMeasurement.trim() || "box",
-        isStripBased,
-        stripsPerPack: isStripBased ? parsedStrips : 1,
-        packagingType,
-        defaultPurchasePriceMinor: purchaseMinor,
-        defaultSellingPriceMinor: sellingMinor,
-        defaultStripSellingPriceMinor: stripSellMinor,
-        barcode: barcode.trim() || undefined,
-      });
-      if (!res.ok) {
-        notify.apiError(res.error);
-        return;
-      }
-      const { medicine, created } = res.data.data;
-      notify.success(
-        created ? t("catalog.confirmedCreated") : t("catalog.confirmedLinked"),
-      );
-      onConfirmed(medicine, request, {
-        purchasePriceMajor: purchasePriceMajor.trim(),
-        sellingPriceMajor: sellingPriceMajor.trim(),
-      });
-      onClose();
-    });
+            const res = await confirmLinkCatalogMedicineAction({
+              existingMedicineId: existingMed?._id || undefined,
+              catalogRefId: selectedCatalogId || undefined,
+              brandName: brandName.trim(),
+              brandNameAr: brandNameAr.trim() || undefined,
+              genericName: genericName.trim() || undefined,
+              activeIngredient: activeIngredient.trim() || undefined,
+              manufacturer: manufacturer.trim() || undefined,
+              dosageForm: dosageForm.trim() || undefined,
+              concentration: concentration.trim() || undefined,
+              packageSize: packageSize.trim() || undefined,
+              unitOfMeasurement: unitOfMeasurement.trim() || "box",
+              isStripBased,
+              stripsPerPack: isStripBased ? parsedStrips : 1,
+              packagingType,
+              defaultPurchasePriceMinor: purchaseMinor,
+              defaultSellingPriceMinor: sellingMinor,
+              defaultStripSellingPriceMinor: stripSellMinor,
+              barcode: barcode.trim() || undefined,
+            });
+            if (!res.ok) {
+              notify.apiError(res.error);
+              return;
+            }
+            const { medicine, created } = res.data.data;
+            notify.success(
+              created
+                ? t("catalog.confirmedCreated")
+                : t("catalog.confirmedLinked"),
+            );
+            onConfirmed(medicine, request, {
+              purchasePriceMajor: purchasePriceMajor.trim(),
+              sellingPriceMajor: sellingPriceMajor.trim(),
+            });
+            onClose();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   return (
@@ -462,7 +474,7 @@ function UnifiedMedicineReviewForm({
           <label className="mb-1 block text-xs font-semibold">
             {t("medicine.dosageForm")}
           </label>
-          <input
+          <select
             value={dosageForm}
             onChange={(e) => {
               const nextForm = e.target.value;
@@ -474,14 +486,22 @@ function UnifiedMedicineReviewForm({
                 units: parsedStrips,
               });
               if (!inferred.isStripBased && isStripBased && nextForm.trim()) {
-                // Auto-clear strip mode if user switches form to Cream/Syrup/etc.
+                // Auto-clear strip mode if user switches form to Cream/Ointment/Suppository/Syrup/etc.
                 setIsStripBased(false);
                 setStripsPerPack("1");
                 setPackagingType(inferred.packagingType);
+              } else if (!inferred.isStripBased && inferred.packagingType !== "whole_pack") {
+                setPackagingType(inferred.packagingType);
               }
             }}
-            className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
-          />
+            className="h-9 w-full rounded-xl border border-input bg-background px-2.5 text-xs outline-none focus:border-ring"
+          >
+            {getDosageFormOptions(t).map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold">
@@ -572,9 +592,9 @@ function UnifiedMedicineReviewForm({
               }
               className="h-9 w-full rounded-xl border border-input bg-background px-2 text-xs outline-none"
             >
-              {PACKAGING_OPTIONS.map((pt) => (
-                <option key={pt} value={pt}>
-                  {t(`packaging.opt.${pt}`)}
+              {getPackagingTypeOptions(t).map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>

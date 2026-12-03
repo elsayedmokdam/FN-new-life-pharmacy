@@ -25,6 +25,7 @@ export async function lookupMedicinesAction(params: {
   q?: string;
   branchId?: string;
   limit?: string | number;
+  includeArchived?: boolean | "true" | "false";
 } = {}) {
   return $SERVICE_REPOSITORY.Medicines.lookupMedicines(params);
 }
@@ -38,6 +39,15 @@ export async function scanMedicineBarcodeAction(
   branchId?: string,
 ) {
   return $SERVICE_REPOSITORY.Medicines.scanBarcode(barcode, branchId);
+}
+
+export async function searchBarcodesAction(params: {
+  q: string;
+  branchId?: string;
+  includeCatalog?: boolean;
+  limit?: number;
+}) {
+  return $SERVICE_REPOSITORY.Medicines.searchBarcodes(params);
 }
 
 export async function parseBarcodeAction(barcode: string) {

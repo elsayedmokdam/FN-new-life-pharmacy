@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import { FiShoppingCart } from "react-icons/fi";
+import { FiFileText } from "react-icons/fi";
 import PageHeader from "@/components/shared/page-header/PageHeader";
 import PosView from "@/components/pos/PosView";
 import $SERVICE_REPOSITORY from "@/services/service.repo";
 import { getSelectedBranchId } from "@/lib/serverBranch";
 import { getT } from "@/i18n/server";
 
-export const metadata: Metadata = { title: "Point of Sale (POS)" };
+export const metadata: Metadata = { title: "Sales Invoice" };
 
 export default async function StaffPosPage() {
   const { t } = await getT();
@@ -22,9 +22,9 @@ export default async function StaffPosPage() {
   return (
     <div>
       <PageHeader
-        icon={<FiShoppingCart className="size-5" />}
+        icon={<FiFileText className="size-5" />}
         title={t("pos.title")}
-        subtitle={t("app.cashOnlyBadge")}
+        subtitle={t("pos.subtitle")}
       />
       <PosView
         initialShift={shiftRes && shiftRes.ok ? shiftRes.data.data : null}

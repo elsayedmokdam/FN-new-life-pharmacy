@@ -3,6 +3,7 @@
 import $SERVICE_REPOSITORY from "../service.repo";
 import { invalidIdResult, isObjectId } from "../utils/helpers/validators";
 import type { ListParams } from "../types/api_interface";
+import type { CustomerType } from "../types/enums";
 import type {
   AdjustCustomerBalancePayload,
   CreateCustomerPayload,
@@ -15,6 +16,7 @@ export async function getCustomersAction(
     phone?: string;
     code?: string;
     balanceFilter?: "debt" | "credit" | "all";
+    customerType?: CustomerType;
     status?: string;
   } = {},
 ) {

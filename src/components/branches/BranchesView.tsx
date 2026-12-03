@@ -12,6 +12,7 @@ import AppForm from "@/components/shared/app-form/AppForm";
 import AppInput from "@/components/shared/app-input/AppInput";
 import AppTextarea from "@/components/shared/app-textarea/AppTextarea";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
 import {
   createBranchAction,
@@ -39,6 +40,7 @@ export default function BranchesView({
   const [branches, setBranches] = useState(initialBranches);
   const [modal, setModal] = useState<"create" | BranchSummary | null>(null);
   const [pending, startTransition] = useTransition();
+  const singleFlight = useSingleFlight();
 
   const schema = useMemo(() => $SCHEMAS_REPOSITORY.Pharmacy.branchSchema(t), [t]);
 
@@ -78,6 +80,7 @@ export default function BranchesView({
   };
 
   const onToggleStatus = async (b: BranchSummary) => {
+    if (singleFlight.isInFlight(`branch-status:${b._id}`)) return;
     const next = b.status === "active" ? "inactive" : "active";
     const ok = await confirmDialog({
       title: b.name,
@@ -87,12 +90,20 @@ export default function BranchesView({
       danger: next === "inactive",
     });
     if (!ok) return;
-    startTransition(async () => {
-      const res = await setBranchStatusAction(b._id, next);
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("app.updatedSuccess"));
-      reload();
-    });
+    void singleFlight.run(`branch-status:${b._id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await setBranchStatusAction(b._id, next);
+            if (!res.ok) return notify.apiError(res.error);
+            notify.success(t("app.updatedSuccess"));
+            reload();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const cmpColumns: Column<BranchComparisonRow>[] = [

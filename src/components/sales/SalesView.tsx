@@ -8,6 +8,7 @@ import {
   FiRotateCcw,
   FiSearch,
   FiShield,
+  FiX,
 } from "react-icons/fi";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import BarcodeInput from "@/components/shared/barcode-scanner/BarcodeInput";
@@ -19,9 +20,14 @@ import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
+import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
+import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { formatDateTime } from "@/lib/format";
+import { makeIdempotencyKey } from "@/lib/idempotency";
 import { useAppSelector } from "@/redux/store/hooks";
+import { lookupMedicinesAction } from "@/services/actions/medicines.action";
 import {
   createSalesReturnAction,
   getReturnInspectionsAction,
@@ -33,8 +39,11 @@ import {
   verifySalesReturnAction,
 } from "@/services/actions/sales.action";
 import { notify } from "@/services/utils/helpers/alerts";
+import { isConnectivityError } from "@/services/utils/httpError";
+import { safeAction } from "@/services/utils/safeAction";
 import type { Paginated } from "@/services/types/api_interface";
 import type { PaymentMethod, ReturnCondition } from "@/services/types/enums";
+import type { LookupMedicine } from "@/services/types/medicine_interface";
 import type {
   ReturnableSaleMatch,
   SaleInvoice,
@@ -65,10 +74,16 @@ export default function SalesView({
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [pending, startTransition] = useTransition();
+  const singleFlight = useSingleFlight();
+  const returnTxGuard = useTransactionGuard("sales_return");
+  const returnIdempotencyKeyRef = useRef<string>(makeIdempotencyKey("ret"));
   const first = useRef(true);
 
   const [detail, setDetail] = useState<SaleInvoice | null>(null);
   const [returnTarget, setReturnTarget] = useState<SaleInvoice | null>(null);
+  const [highlightMedicineId, setHighlightMedicineId] = useState<string | null>(
+    null,
+  );
   const [returnLines, setReturnLines] = useState<
     Record<string, { qty: number; condition: ReturnCondition }>
   >({});
@@ -79,13 +94,27 @@ export default function SalesView({
   const [refundOverrideReason, setRefundOverrideReason] = useState("");
   const [submittingReturn, startReturn] = useTransition();
 
-  // Search Returnable Sales Modal (by Barcode / Medicine Name / Invoice # / Phone / Date)
+  // Search Returnable Sales Modal (by Medicine / Barcode / Invoice # / Phone / Date)
   const [returnSearchOpen, setReturnSearchOpen] = useState(false);
   const [retSearchBarcode, setRetSearchBarcode] = useState("");
   const [retSearchMedicine, setRetSearchMedicine] = useState("");
+  const [selectedReturnMedicine, setSelectedReturnMedicine] = useState<{
+    _id: string;
+    brandName: string;
+    brandNameAr?: string;
+    barcode?: string;
+    concentration?: string;
+    dosageForm?: string;
+    status?: string;
+  } | null>(null);
+  const [retMedCandidates, setRetMedCandidates] = useState<LookupMedicine[]>(
+    [],
+  );
+  const [retMedSearching, setRetMedSearching] = useState(false);
   const [retSearchInvoice, setRetSearchInvoice] = useState("");
   const [retSearchPhone, setRetSearchPhone] = useState("");
   const [retSearchLoading, setRetSearchLoading] = useState(false);
+  const [retSearchHasSearched, setRetSearchHasSearched] = useState(false);
   const [retSearchMatches, setRetSearchMatches] = useState<
     ReturnableSaleMatch[]
   >([]);
@@ -147,58 +176,100 @@ export default function SalesView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, retPage, selectedBranchId]);
 
+  // Debounced disambiguated medicine candidate lookup for Return Invoice search
+  useEffect(() => {
+    const q = retSearchMedicine.trim();
+    if (!returnSearchOpen || selectedReturnMedicine || q.length < 2) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setRetMedSearching(true);
+      try {
+        const res = await lookupMedicinesAction({
+          q,
+          includeArchived: true,
+          limit: 12,
+        });
+        if (!cancelled && res.ok) {
+          setRetMedCandidates(res.data.data ?? []);
+        }
+      } finally {
+        if (!cancelled) setRetMedSearching(false);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [returnSearchOpen, retSearchMedicine, selectedReturnMedicine]);
+
   const handleVerifyInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!verifyInvoiceNum.trim()) return;
-    setVerifying(true);
-    try {
-      const res = await verifySalesReturnAction({
-        invoiceNumber: verifyInvoiceNum.trim(),
-        customerPhone: verifyPhone.trim() || undefined,
-      });
-      if (!res.ok) {
-        notify.apiError(res.error);
-        return;
+    await singleFlight.run("verify-invoice", async () => {
+      setVerifying(true);
+      try {
+        const res = await verifySalesReturnAction({
+          invoiceNumber: verifyInvoiceNum.trim(),
+          customerPhone: verifyPhone.trim() || undefined,
+        });
+        if (!res.ok) {
+          notify.apiError(res.error);
+          return;
+        }
+        const verified = res.data.data;
+        const inv = verified.invoice;
+        const map: Record<string, { qty: number; condition: ReturnCondition }> =
+          {};
+        for (const it of verified.returnableItems ?? []) {
+          map[it.salesInvoiceItemId] = { qty: 0, condition: "sellable" };
+        }
+        setReturnLines(map);
+        setReturnReason("");
+        setHighlightMedicineId(null);
+        setVerifyOpen(false);
+        setVerifyInvoiceNum("");
+        setVerifyPhone("");
+        setReturnTarget({
+          ...inv,
+          items: (verified.returnableItems ?? []).map((ri) => ({
+            _id: ri.salesInvoiceItemId,
+            medicineId: ri.medicineId,
+            medicineName: ri.medicineName,
+            quantity: ri.quantity,
+            returnedQuantity: ri.returnedQuantity,
+            remainingReturnable: Math.max(0, ri.quantity - ri.returnedQuantity),
+            unitPriceMinor: ri.unitSellingPriceMinor,
+            unitSellingPriceMinor: ri.unitSellingPriceMinor,
+            discountMinor: 0,
+            lineTotalMinor: ri.lineTotalMinor,
+          })),
+        });
+      } finally {
+        setVerifying(false);
       }
-      const verified = res.data.data;
-      const inv = verified.invoice;
-      const map: Record<string, { qty: number; condition: ReturnCondition }> = {};
-      for (const it of verified.returnableItems ?? []) {
-        map[it.salesInvoiceItemId] = { qty: 0, condition: "sellable" };
-      }
-      setReturnLines(map);
-      setReturnReason("");
-      setVerifyOpen(false);
-      setVerifyInvoiceNum("");
-      setVerifyPhone("");
-      setReturnTarget({
-        ...inv,
-        items: (verified.returnableItems ?? []).map((ri) => ({
-          _id: ri.salesInvoiceItemId,
-          medicineId: ri.medicineId,
-          medicineName: ri.medicineName,
-          quantity: ri.quantity,
-          returnedQuantity: ri.returnedQuantity,
-          unitPriceMinor: ri.unitSellingPriceMinor,
-          discountMinor: 0,
-          lineTotalMinor: ri.lineTotalMinor,
-        })),
-      });
-    } finally {
-      setVerifying(false);
-    }
+    });
   };
 
   const handleResolveInspection = (
     id: string,
     outcome: "restocked_sellable" | "damaged" | "expired" | "opened",
   ) => {
-    startTransition(async () => {
-      const res = await resolveReturnInspectionAction(id, { outcome });
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("return.inspectionResolved"));
-      refreshInspections();
-    });
+    void singleFlight.run(`inspection:${id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await resolveReturnInspectionAction(id, { outcome });
+            if (!res.ok) return notify.apiError(res.error);
+            notify.success(t("return.inspectionResolved"));
+            refreshInspections();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const openDetail = (id: string) => {
@@ -209,7 +280,7 @@ export default function SalesView({
     });
   };
 
-  const openReturnModal = (id: string) => {
+  const openReturnModal = (id: string, focusMedicineId?: string) => {
     startTransition(async () => {
       const res = await getSaleAction(id);
       if (!res.ok) return notify.apiError(res.error);
@@ -220,6 +291,9 @@ export default function SalesView({
       }
       setReturnLines(map);
       setReturnReason("");
+      returnIdempotencyKeyRef.current = makeIdempotencyKey("ret");
+      returnTxGuard.clearUnconfirmed();
+      setHighlightMedicineId(focusMedicineId ?? null);
       setRefundMethod(
         inv.paymentMethod === "wallet" ||
           inv.paymentMethod === "bank_transfer" ||
@@ -232,23 +306,33 @@ export default function SalesView({
     });
   };
 
-  const runReturnableSearch = async (overrideBarcode?: string) => {
-    const bc = (overrideBarcode ?? retSearchBarcode).trim();
-    const med = retSearchMedicine.trim();
+  const runReturnableSearch = async (overrides?: {
+    medicineId?: string;
+    barcode?: string;
+    clearMedicineId?: boolean;
+  }) => {
+    const medId = overrides?.clearMedicineId
+      ? ""
+      : (overrides?.medicineId ?? selectedReturnMedicine?._id ?? "").trim();
+    const bc = (overrides?.barcode ?? retSearchBarcode).trim();
+    const medText = medId ? "" : retSearchMedicine.trim();
     const inv = retSearchInvoice.trim();
     const phone = retSearchPhone.trim();
-    if (!bc && !med && !inv && !phone) {
+    if (!medId && !bc && !medText && !inv && !phone) {
       notify.error(t("return.searchCriteriaRequired"));
       return;
     }
     setRetSearchLoading(true);
+    setRetSearchHasSearched(true);
     try {
       const res = await searchReturnableSalesAction({
-        barcode: bc || undefined,
-        medicineName: med || undefined,
+        medicineId: medId || undefined,
+        barcode: medId ? undefined : bc || undefined,
+        medicineName: medText || undefined,
         invoiceNumber: inv || undefined,
         customerPhone: phone || undefined,
         branchId: selectedBranchId || undefined,
+        limit: 25,
       });
       if (!res.ok) return notify.apiError(res.error);
       setRetSearchMatches(res.data.data.matches ?? []);
@@ -288,6 +372,18 @@ export default function SalesView({
       notify.error(t("return.selectAtLeastOne"));
       return;
     }
+    for (const ch of chosen) {
+      const orig = returnTarget.items?.find(
+        (it) => it._id === ch.salesInvoiceItemId,
+      );
+      const maxReturnable = orig
+        ? Math.max(0, orig.quantity - (orig.returnedQuantity || 0))
+        : 0;
+      if (!orig || ch.quantity > maxReturnable) {
+        notify.error(t("return.qtyExceedsReturnable"));
+        return;
+      }
+    }
     if (isRefundOverride && refundOverrideReason.trim().length < 3) {
       notify.error(t("return.overrideReasonRequired"));
       return;
@@ -303,26 +399,49 @@ export default function SalesView({
       );
     }, 0);
 
-    startReturn(async () => {
-      const res = await createSalesReturnAction({
-        salesInvoiceId: returnTarget._id,
-        items: chosen,
-        ...(refundMethod === "customer_credit"
-          ? { refundToCustomerCreditMinor: estimatedRefundMinor }
-          : {
-              paymentMethod: refundMethod,
-              refundOverrideReason: isRefundOverride
-                ? refundOverrideReason.trim()
-                : undefined,
-            }),
-        reason: returnReason.trim(),
-      });
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("return.success"));
-      setReturnTarget(null);
-      refreshSales();
-      refreshReturns(1);
-    });
+    void singleFlight.run("submit-return", () =>
+      new Promise<void>((resolve) => {
+        startReturn(async () => {
+          try {
+            const idempotencyKey = returnIdempotencyKeyRef.current;
+            const res = await safeAction(() =>
+              createSalesReturnAction({
+                salesInvoiceId: returnTarget._id,
+                items: chosen,
+                ...(refundMethod === "customer_credit"
+                  ? { refundToCustomerCreditMinor: estimatedRefundMinor }
+                  : {
+                      paymentMethod: refundMethod,
+                      refundOverrideReason: isRefundOverride
+                        ? refundOverrideReason.trim()
+                        : undefined,
+                    }),
+                reason: returnReason.trim(),
+                idempotencyKey,
+              }),
+            );
+            if (!res.ok) {
+              if (isConnectivityError(res.error)) {
+                returnTxGuard.markUnconfirmed(idempotencyKey);
+                return;
+              }
+              return notify.apiError(res.error, { isCriticalMutation: true });
+            }
+            returnTxGuard.clearUnconfirmed();
+            returnIdempotencyKeyRef.current = makeIdempotencyKey("ret");
+            notify.success(t("return.success"));
+            setReturnTarget(null);
+            setHighlightMedicineId(null);
+            setRetSearchMatches([]);
+            setRetSearchHasSearched(false);
+            refreshSales();
+            refreshReturns(1);
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const saleColumns: Column<SaleInvoice>[] = [
@@ -670,13 +789,28 @@ export default function SalesView({
         {detail && (
           <div className="space-y-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3 text-xs">
-              <div>
+              <div className="space-y-0.5">
                 <div className="font-bold">
                   {detail.branch?.name} · {detail.cashier?.fullName}
                 </div>
                 <div className="text-muted-foreground">
                   {formatDateTime(detail.soldAt, locale)}
                 </div>
+                {detail.customer && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="font-semibold text-foreground">
+                      {detail.customer.name || detail.customer.phone}
+                    </span>
+                    <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-semibold">
+                      {t(
+                        `customer.type.${detail.customer.customerType ?? "individual"}`,
+                      )}
+                    </span>
+                    <span className="font-mono text-muted-foreground" dir="ltr">
+                      {detail.customer.phone}
+                    </span>
+                  </div>
+                )}
               </div>
               <StatusBadge value={detail.status} />
             </div>
@@ -803,152 +937,257 @@ export default function SalesView({
       {/* Process Cash Return Modal */}
       <Modal
         open={!!returnTarget}
-        onClose={() => setReturnTarget(null)}
+        onClose={() => {
+          setReturnTarget(null);
+          setHighlightMedicineId(null);
+        }}
         title={`${t("return.title")} — ${returnTarget?.invoiceNumber ?? ""}`}
         size="lg"
       >
-        {returnTarget && (
-          <form onSubmit={submitReturn} className="space-y-4">
-            <div className="space-y-2">
-              {returnTarget.items?.map((it) => {
-                const maxQty = it.quantity - (it.returnedQuantity || 0);
-                if (maxQty <= 0) return null;
-                const st = returnLines[it._id] ?? {
-                  qty: 0,
-                  condition: "sellable" as ReturnCondition,
-                };
-                return (
-                  <div
-                    key={it._id}
-                    className="grid grid-cols-1 items-center gap-2 rounded-xl border border-border p-3 text-xs sm:grid-cols-12"
-                  >
-                    <div className="sm:col-span-5">
-                      <div className="font-bold">{it.medicineName}</div>
-                      <div className="text-muted-foreground">
-                        {t("return.returnableQty")}: {maxQty}
-                        {(it.stripsPerPackSnapshot ?? 1) >= 2
-                          ? ` ${t("packaging.stripsTotal")} (${it.saleUnit === "strip" ? t("packaging.stripUnit") : t("packaging.packUnit")})`
-                          : ""}
-                      </div>
-                    </div>
-                    <div className="sm:col-span-3">
-                      <input
-                        type="number"
-                        min={0}
-                        max={maxQty}
-                        value={st.qty}
-                        onChange={(e) =>
-                          setReturnLines((prev) => ({
-                            ...prev,
-                            [it._id]: {
-                              ...st,
-                              qty: Math.min(
-                                maxQty,
-                                Math.max(0, Number(e.target.value) || 0),
-                              ),
-                            },
-                          }))
-                        }
-                        className="num h-9 w-full rounded-xl border border-input bg-background px-2.5 text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-4">
-                      <select
-                        value={st.condition}
-                        onChange={(e) =>
-                          setReturnLines((prev) => ({
-                            ...prev,
-                            [it._id]: {
-                              ...st,
-                              condition: e.target.value as ReturnCondition,
-                            },
-                          }))
-                        }
-                        className="h-9 w-full rounded-xl border border-input bg-background px-2.5 text-xs"
-                      >
-                        <option value="sellable">{t("return.sellable")}</option>
-                        <option value="damaged">{t("return.damaged")}</option>
-                        <option value="expired">{t("return.expired")}</option>
-                        <option value="opened">
-                          {t("return.conditionOpened")}
-                        </option>
-                        <option value="quarantined">
-                          {t("return.conditionQuarantined")}
-                        </option>
-                      </select>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+        {returnTarget &&
+          (() => {
+            const eligibleItems = [...(returnTarget.items ?? [])]
+              .filter(
+                (it) =>
+                  Math.max(0, it.quantity - (it.returnedQuantity || 0)) > 0,
+              )
+              .sort((a, b) => {
+                if (!highlightMedicineId) return 0;
+                const aMatch = a.medicineId === highlightMedicineId ? 0 : 1;
+                const bMatch = b.medicineId === highlightMedicineId ? 0 : 1;
+                return aMatch - bMatch;
+              });
 
-            {/* Refund Payment Method Selection */}
-            <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold">
-                  {t("return.refundMethod")} *
-                </span>
-                <span className="text-muted-foreground">
-                  {t("return.originalMethod")}:{" "}
-                  <strong>{t(`status.${returnTarget.paymentMethod}`)}</strong>
-                </span>
-              </div>
-              <select
-                value={refundMethod}
-                onChange={(e) =>
-                  setRefundMethod(
-                    e.target.value as PaymentMethod | "customer_credit",
-                  )
-                }
-                className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs font-semibold outline-none"
-              >
-                <option value="cash">{t("status.cash")}</option>
-                <option value="wallet">{t("status.wallet")}</option>
-                <option value="bank_transfer">
-                  {t("status.bank_transfer")}
-                </option>
-                <option value="visa">{t("status.visa")}</option>
-                {returnTarget.customerId && (
-                  <option value="customer_credit">
-                    {t("return.creditToCustomer")}
-                  </option>
+            return (
+              <form onSubmit={submitReturn} className="space-y-4">
+                {eligibleItems.length === 0 ? (
+                  <p className="rounded-xl border border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
+                    {t("return.noReturnableItems")}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {eligibleItems.map((it) => {
+                      const maxQty = Math.max(
+                        0,
+                        it.quantity - (it.returnedQuantity || 0),
+                      );
+                      const isHighlighted =
+                        Boolean(highlightMedicineId) &&
+                        it.medicineId === highlightMedicineId;
+                      const st = returnLines[it._id] ?? {
+                        qty: 0,
+                        condition: "sellable" as ReturnCondition,
+                      };
+                      const unitMinor =
+                        it.saleUnitPriceMinor ??
+                        it.unitSellingPriceMinor ??
+                        it.unitPriceMinor ??
+                        0;
+                      return (
+                        <div
+                          key={it._id}
+                          className={`grid grid-cols-1 items-center gap-2 rounded-xl border p-3 text-xs sm:grid-cols-12 ${
+                            isHighlighted
+                              ? "border-main-color/60 bg-main-color/5"
+                              : "border-border"
+                          }`}
+                        >
+                          <div className="sm:col-span-5 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                              <span>{it.medicineName}</span>
+                              {isHighlighted && (
+                                <span className="rounded-md bg-main-color/15 px-1.5 py-0.5 text-[10px] font-semibold text-main-color">
+                                  {t("return.searchedItemBadge")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                              <span>
+                                {t("return.soldQty")}: <strong>{it.quantity}</strong>
+                              </span>
+                              {(it.returnedQuantity || 0) > 0 && (
+                                <span>
+                                  · {t("return.previouslyReturned")}:{" "}
+                                  <strong>{it.returnedQuantity}</strong>
+                                </span>
+                              )}
+                              <span>
+                                · {t("return.returnableQty")}:{" "}
+                                <strong className="text-emerald-700 dark:text-emerald-400">
+                                  {maxQty}
+                                </strong>
+                                {(it.stripsPerPackSnapshot ?? 1) >= 2
+                                  ? ` ${t("packaging.stripsTotal")} (${it.saleUnit === "strip" ? t("packaging.stripUnit") : t("packaging.packUnit")})`
+                                  : ""}
+                              </span>
+                            </div>
+                            {unitMinor > 0 && (
+                              <div className="text-[11px] text-muted-foreground">
+                                {t("return.unitPrice")}:{" "}
+                                <Money minor={unitMinor} />
+                              </div>
+                            )}
+                          </div>
+                          <div className="sm:col-span-3">
+                            <input
+                              type="number"
+                              min={0}
+                              max={maxQty}
+                              value={st.qty}
+                              onChange={(e) =>
+                                setReturnLines((prev) => ({
+                                  ...prev,
+                                  [it._id]: {
+                                    ...st,
+                                    qty: Math.min(
+                                      maxQty,
+                                      Math.max(0, Number(e.target.value) || 0),
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="num h-9 w-full rounded-xl border border-input bg-background px-2.5 text-xs"
+                            />
+                          </div>
+                          <div className="sm:col-span-4">
+                            <select
+                              value={st.condition}
+                              onChange={(e) =>
+                                setReturnLines((prev) => ({
+                                  ...prev,
+                                  [it._id]: {
+                                    ...st,
+                                    condition: e.target
+                                      .value as ReturnCondition,
+                                  },
+                                }))
+                              }
+                              className="h-9 w-full rounded-xl border border-input bg-background px-2.5 text-xs"
+                            >
+                              <option value="sellable">
+                                {t("return.sellable")}
+                              </option>
+                              <option value="damaged">
+                                {t("return.damaged")}
+                              </option>
+                              <option value="expired">
+                                {t("return.expired")}
+                              </option>
+                              <option value="opened">
+                                {t("return.conditionOpened")}
+                              </option>
+                              <option value="quarantined">
+                                {t("return.conditionQuarantined")}
+                              </option>
+                            </select>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
-              </select>
-              {isRefundOverride && (
+
+                {/* Refund Payment Method Selection */}
+                <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold">
+                      {t("return.refundMethod")} *
+                    </span>
+                    <span className="text-muted-foreground">
+                      {t("return.originalMethod")}:{" "}
+                      <strong>
+                        {t(`status.${returnTarget.paymentMethod}`)}
+                      </strong>
+                    </span>
+                  </div>
+                  <select
+                    value={refundMethod}
+                    onChange={(e) =>
+                      setRefundMethod(
+                        e.target.value as PaymentMethod | "customer_credit",
+                      )
+                    }
+                    className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs font-semibold outline-none"
+                  >
+                    <option value="cash">{t("status.cash")}</option>
+                    <option value="wallet">{t("status.wallet")}</option>
+                    <option value="bank_transfer">
+                      {t("status.bank_transfer")}
+                    </option>
+                    <option value="visa">{t("status.visa")}</option>
+                    {returnTarget.customerId && (
+                      <option value="customer_credit">
+                        {t("return.creditToCustomer")}
+                      </option>
+                    )}
+                  </select>
+                  {isRefundOverride && (
+                    <input
+                      required
+                      minLength={3}
+                      value={refundOverrideReason}
+                      onChange={(e) => setRefundOverrideReason(e.target.value)}
+                      placeholder={`${t("return.overrideReasonPlaceholder")} *`}
+                      className="h-9 w-full rounded-xl border border-amber-500/60 bg-background px-3 text-xs outline-none focus:border-amber-500"
+                    />
+                  )}
+                </div>
+
                 <input
                   required
                   minLength={3}
-                  value={refundOverrideReason}
-                  onChange={(e) => setRefundOverrideReason(e.target.value)}
-                  placeholder={`${t("return.overrideReasonPlaceholder")} *`}
-                  className="h-9 w-full rounded-xl border border-amber-500/60 bg-background px-3 text-xs outline-none focus:border-amber-500"
+                  value={returnReason}
+                  onChange={(e) => setReturnReason(e.target.value)}
+                  placeholder={`${t("return.reason")} *`}
+                  className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring"
                 />
-              )}
-            </div>
 
-            <input
-              required
-              minLength={3}
-              value={returnReason}
-              onChange={(e) => setReturnReason(e.target.value)}
-              placeholder={`${t("return.reason")} *`}
-              className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring"
-            />
+                {returnTxGuard.isUnconfirmed && (
+                  <UnconfirmedTransactionAlert
+                    verifying={returnTxGuard.verifying}
+                    onVerify={() =>
+                      void returnTxGuard.verify({
+                        onAlreadyCompleted: () => {
+                          returnIdempotencyKeyRef.current =
+                            makeIdempotencyKey("ret");
+                          setReturnTarget(null);
+                          setHighlightMedicineId(null);
+                          setRetSearchMatches([]);
+                          setRetSearchHasSearched(false);
+                          refreshSales();
+                          refreshReturns(1);
+                        },
+                      })
+                    }
+                    onDismiss={returnTxGuard.clearUnconfirmed}
+                  />
+                )}
 
-            <div className="flex justify-end gap-2">
-              <AppButton
-                type="button"
-                variant="outline"
-                onClick={() => setReturnTarget(null)}
-              >
-                {t("app.cancel")}
-              </AppButton>
-              <AppButton type="submit" loading={submittingReturn}>
-                {t("return.processReturn")}
-              </AppButton>
-            </div>
-          </form>
-        )}
+                <div className="flex justify-end gap-2">
+                  <AppButton
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      returnTxGuard.clearUnconfirmed();
+                      setReturnTarget(null);
+                      setHighlightMedicineId(null);
+                    }}
+                  >
+                    {t("app.cancel")}
+                  </AppButton>
+                  <AppButton
+                    type="submit"
+                    loading={submittingReturn}
+                    disabled={
+                      eligibleItems.length === 0 || returnTxGuard.isUnconfirmed
+                    }
+                  >
+                    {t("return.processReturn")}
+                  </AppButton>
+                </div>
+              </form>
+            );
+          })()}
       </Modal>
 
       {/* Verified Return Modal (Invoice # + Customer Phone) */}
@@ -998,7 +1237,7 @@ export default function SalesView({
         </form>
       </Modal>
 
-      {/* Search Historical Sales by Barcode / Medicine / Invoice / Phone */}
+      {/* Search Historical Sales by Medicine / Barcode / Invoice / Phone */}
       <Modal
         open={returnSearchOpen}
         onClose={() => setReturnSearchOpen(false)}
@@ -1009,25 +1248,196 @@ export default function SalesView({
           <div className="space-y-2.5">
             <BarcodeInput
               value={retSearchBarcode}
-              onChange={setRetSearchBarcode}
+              onChange={(val) => {
+                setRetSearchBarcode(val);
+                if (!val.trim() && selectedReturnMedicine && !retSearchMedicine) {
+                  setSelectedReturnMedicine(null);
+                }
+              }}
               clearOnScan={false}
+              enablePartialSearch
+              partialSearchBranchId={selectedBranchId || undefined}
+              onSelectPartialMatch={(match) => {
+                setRetSearchBarcode(match.matchedBarcode);
+                if (match.medicineId) {
+                  setSelectedReturnMedicine({
+                    _id: match.medicineId,
+                    brandName: match.brandName,
+                    brandNameAr: match.brandNameAr ?? undefined,
+                    barcode: match.matchedBarcode,
+                    concentration: match.concentration ?? undefined,
+                    dosageForm: match.dosageForm ?? undefined,
+                  });
+                  setRetSearchMedicine(match.brandName);
+                  setRetMedCandidates([]);
+                  void runReturnableSearch({ medicineId: match.medicineId });
+                } else {
+                  setSelectedReturnMedicine(null);
+                  void runReturnableSearch({
+                    barcode: match.matchedBarcode,
+                    clearMedicineId: true,
+                  });
+                }
+              }}
               onScan={(code) => {
                 setRetSearchBarcode(code);
-                void runReturnableSearch(code);
+                setSelectedReturnMedicine(null);
+                void runReturnableSearch({
+                  barcode: code,
+                  clearMedicineId: true,
+                });
               }}
               placeholder={t("return.scanBarcodePlaceholder")}
               loading={retSearchLoading}
             />
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <input
-                value={retSearchMedicine}
-                onChange={(e) => setRetSearchMedicine(e.target.value)}
-                placeholder={t("pos.medicine")}
-                className="h-9 rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
-              />
+
+            {/* Selected Medicine Pill OR Disambiguated Medicine Search */}
+            {selectedReturnMedicine ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-main-color/40 bg-main-color/10 px-3 py-2 text-xs">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-foreground">
+                    <span className="text-[11px] font-semibold text-main-color">
+                      {t("return.selectedMedicine")}:
+                    </span>
+                    <span>{selectedReturnMedicine.brandName}</span>
+                    {selectedReturnMedicine.brandNameAr && (
+                      <span className="text-muted-foreground">
+                        ({selectedReturnMedicine.brandNameAr})
+                      </span>
+                    )}
+                    {selectedReturnMedicine.status === "archived" && (
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        {t("return.archivedMedicineBadge")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                    {selectedReturnMedicine.concentration && (
+                      <span>{selectedReturnMedicine.concentration}</span>
+                    )}
+                    {selectedReturnMedicine.dosageForm && (
+                      <span>· {selectedReturnMedicine.dosageForm}</span>
+                    )}
+                    {selectedReturnMedicine.barcode && (
+                      <span className="font-mono" dir="ltr">
+                        · {selectedReturnMedicine.barcode}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedReturnMedicine(null);
+                    setRetSearchMedicine("");
+                    setRetMedCandidates([]);
+                  }}
+                  aria-label={t("return.clearMedicineFilter")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                >
+                  <FiX className="size-3.5" />
+                  {t("app.cancel")}
+                </button>
+              </div>
+            ) : (
+              <div className="relative">
+                <input
+                  value={retSearchMedicine}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setRetSearchMedicine(nextVal);
+                    if (nextVal.trim().length < 2) {
+                      setRetMedCandidates([]);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void runReturnableSearch();
+                    }
+                  }}
+                  placeholder={t("return.medicineSearchPlaceholder")}
+                  className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
+                />
+                {retMedSearching && (
+                  <span className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">
+                    {t("app.loading")}
+                  </span>
+                )}
+                {retMedCandidates.length > 0 && (
+                  <div className="mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-md">
+                    <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+                      {t("return.selectMedicineCandidate")}
+                    </div>
+                    <div className="space-y-1">
+                      {retMedCandidates.map((cand) => (
+                        <button
+                          key={cand._id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedReturnMedicine({
+                              _id: cand._id,
+                              brandName: cand.brandName,
+                              brandNameAr: cand.brandNameAr,
+                              barcode: cand.barcode,
+                              concentration: cand.concentration,
+                              dosageForm: cand.dosageForm,
+                              status: cand.status,
+                            });
+                            setRetSearchMedicine(cand.brandName);
+                            setRetMedCandidates([]);
+                            void runReturnableSearch({ medicineId: cand._id });
+                          }}
+                          className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-xs transition-colors hover:bg-accent"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground">
+                              <span>{cand.brandName}</span>
+                              {cand.brandNameAr && (
+                                <span className="text-muted-foreground">
+                                  · {cand.brandNameAr}
+                                </span>
+                              )}
+                              {cand.status === "archived" && (
+                                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                  {t("return.archivedMedicineBadge")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                              {cand.genericName && <span>{cand.genericName}</span>}
+                              {cand.concentration && (
+                                <span>· {cand.concentration}</span>
+                              )}
+                              {cand.dosageForm && <span>· {cand.dosageForm}</span>}
+                            </div>
+                          </div>
+                          {cand.barcode && (
+                            <span
+                              className="font-mono text-[11px] text-muted-foreground"
+                              dir="ltr"
+                            >
+                              {cand.barcode}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 value={retSearchInvoice}
                 onChange={(e) => setRetSearchInvoice(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void runReturnableSearch();
+                  }
+                }}
                 placeholder={t("purchase.invoiceNumber")}
                 className="h-9 rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
               />
@@ -1035,10 +1445,17 @@ export default function SalesView({
                 dir="ltr"
                 value={retSearchPhone}
                 onChange={(e) => setRetSearchPhone(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void runReturnableSearch();
+                  }
+                }}
                 placeholder={t("customer.phone")}
                 className="h-9 rounded-xl border border-input bg-background px-3 font-mono text-xs outline-none focus:border-ring"
               />
             </div>
+
             <div className="flex justify-end">
               <AppButton
                 type="button"
@@ -1052,26 +1469,45 @@ export default function SalesView({
           </div>
 
           {retSearchMatches.length > 0 ? (
-            <div className="max-h-80 space-y-2 overflow-y-auto">
+            <div className="max-h-96 space-y-2.5 overflow-y-auto">
               {retSearchMatches.map((m) => (
                 <div
                   key={m.invoice._id}
                   className="rounded-xl border border-border bg-muted/20 p-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-mono font-bold">
-                        {m.invoice.invoiceNumber}
-                      </span>{" "}
-                      <span className="text-muted-foreground">
-                        · {formatDateTime(m.invoice.soldAt, locale)}
-                        {m.invoice.branch?.name
-                          ? ` · ${m.invoice.branch.name}`
-                          : ""}
-                        {m.invoice.cashier?.fullName
-                          ? ` · ${m.invoice.cashier.fullName}`
-                          : ""}
-                      </span>
+                    <div className="space-y-0.5">
+                      <div>
+                        <span className="font-mono font-bold">
+                          {m.invoice.invoiceNumber}
+                        </span>{" "}
+                        <span className="text-muted-foreground">
+                          · {formatDateTime(m.invoice.soldAt, locale)}
+                          {m.invoice.branch?.name
+                            ? ` · ${m.invoice.branch.name}`
+                            : ""}
+                          {m.invoice.cashier?.fullName
+                            ? ` · ${m.invoice.cashier.fullName}`
+                            : ""}
+                        </span>
+                      </div>
+                      {m.invoice.customer && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span className="font-semibold text-foreground">
+                            {m.invoice.customer.name || m.invoice.customer.phone}
+                          </span>
+                          {m.invoice.customer.customerType && (
+                            <StatusBadge
+                              value={m.invoice.customer.customerType}
+                            />
+                          )}
+                          {m.invoice.customer.phone && (
+                            <span className="font-mono" dir="ltr">
+                              · {m.invoice.customer.phone}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <StatusBadge value={m.invoice.paymentMethod} />
@@ -1080,7 +1516,11 @@ export default function SalesView({
                         size="sm"
                         onClick={() => {
                           setReturnSearchOpen(false);
-                          openReturnModal(m.invoice._id);
+                          openReturnModal(
+                            m.invoice._id,
+                            selectedReturnMedicine?._id ||
+                              m.matchedItems?.[0]?.medicineId,
+                          );
                         }}
                       >
                         <FiRotateCcw className="size-3.5" />
@@ -1089,16 +1529,75 @@ export default function SalesView({
                     </div>
                   </div>
                   {m.matchedItems?.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5 border-t border-border pt-2">
-                      {m.matchedItems.map((it) => (
-                        <span
-                          key={it._id}
-                          className="rounded-lg bg-background px-2 py-0.5 text-[11px] font-medium"
-                        >
-                          {it.medicineName} ×{" "}
-                          {it.quantity - (it.returnedQuantity || 0)}
-                        </span>
-                      ))}
+                    <div className="mt-2.5 space-y-1.5 border-t border-border pt-2">
+                      {m.matchedItems.map((it) => {
+                        const rem =
+                          it.remainingReturnable ??
+                          Math.max(0, it.quantity - (it.returnedQuantity || 0));
+                        const unitMinor =
+                          it.saleUnitPriceMinor ??
+                          it.unitSellingPriceMinor ??
+                          it.unitPriceMinor ??
+                          0;
+                        const isStripItem = (it.stripsPerPackSnapshot ?? 1) >= 2;
+                        const unitLabel = isStripItem
+                          ? it.saleUnit === "strip"
+                            ? t("packaging.stripUnit")
+                            : t("packaging.packUnit")
+                          : "";
+                        return (
+                          <div
+                            key={it._id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-background px-2.5 py-1.5 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-foreground">
+                                {it.medicineName}
+                              </span>
+                              {unitLabel && (
+                                <span className="ms-1 text-muted-foreground">
+                                  ({unitLabel})
+                                </span>
+                              )}
+                              {it.scannedBarcode && (
+                                <span
+                                  className="ms-1.5 font-mono text-[10px] text-muted-foreground"
+                                  dir="ltr"
+                                >
+                                  {it.scannedBarcode}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                              <span className="text-muted-foreground">
+                                {t("return.soldQty")}:{" "}
+                                <strong className="text-foreground">
+                                  {it.quantity}
+                                </strong>
+                              </span>
+                              {(it.returnedQuantity || 0) > 0 && (
+                                <span className="text-muted-foreground">
+                                  {t("return.previouslyReturned")}:{" "}
+                                  <strong className="text-amber-600 dark:text-amber-400">
+                                    {it.returnedQuantity}
+                                  </strong>
+                                </span>
+                              )}
+                              <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                                {t("return.returnableQty")}: {rem}
+                              </span>
+                              {unitMinor > 0 && (
+                                <span className="text-muted-foreground">
+                                  <Money minor={unitMinor} />
+                                </span>
+                              )}
+                              <span className="font-semibold text-foreground">
+                                <Money minor={it.lineTotalMinor} />
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1106,7 +1605,9 @@ export default function SalesView({
             </div>
           ) : (
             <p className="py-4 text-center text-xs text-muted-foreground">
-              {t("return.searchEmptyHint")}
+              {retSearchHasSearched
+                ? t("return.noEligibleSales")
+                : t("return.searchEmptyHint")}
             </p>
           )}
         </div>

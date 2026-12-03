@@ -20,6 +20,19 @@ vi.mock("@/services/actions/sales.action", () => ({
 vi.mock("@/services/actions/medicines.action", () => ({
   lookupMedicinesAction: vi.fn().mockResolvedValue({ ok: true, data: { data: [] } }),
   scanMedicineBarcodeAction: vi.fn(),
+  searchBarcodesAction: vi.fn().mockResolvedValue({
+    ok: true,
+    data: {
+      data: {
+        query: "",
+        normalizedPrefix: "",
+        minLength: 3,
+        exactCount: 0,
+        prefixCount: 0,
+        results: [],
+      },
+    },
+  }),
   addMedicineBarcodeAction: vi.fn(),
   createMedicineAction: vi.fn(),
 }));
@@ -258,7 +271,7 @@ describe("POS Strip-Based vs Non-Strip Selling", () => {
             unitOfMeasurement: "tube",
             isStripBased: false,
             stripsPerPack: 1,
-            packagingType: "tube",
+            packagingType: "cream",
             defaultSellingPriceMinor: 7500,
             status: "active",
           },

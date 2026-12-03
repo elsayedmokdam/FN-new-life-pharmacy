@@ -34,6 +34,7 @@ export default function ActivityLogsView({
       first.current = false;
       return;
     }
+    let cancelled = false;
     startTransition(async () => {
       const res = await getActivityLogsAction({
         page,
@@ -43,9 +44,13 @@ export default function ActivityLogsView({
         from: from || undefined,
         to: to || undefined,
       });
+      if (cancelled) return;
       if (res.ok) setData(res.data.data);
       else notify.apiError(res.error);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [page, sort, from, to, selectedBranchId, isOwner]);
 
   const columns: Column<ActivityLogItem>[] = [

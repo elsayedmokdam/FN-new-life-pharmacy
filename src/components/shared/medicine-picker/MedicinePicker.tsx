@@ -5,6 +5,7 @@ import { FiPlus, FiSearch, FiX } from "react-icons/fi";
 import { lookupMedicinesAction } from "@/services/actions/medicines.action";
 import type { LookupMedicine } from "@/services/types/medicine_interface";
 import { useT } from "@/i18n/LocaleProvider";
+import { formatDosageFormLabel } from "@/lib/dosageForm";
 import { cn } from "@/lib/utils";
 
 /**
@@ -184,7 +185,16 @@ export default function MedicinePicker({
                     {med.brandName}
                   </div>
                   <div className="truncate text-[11px] text-muted-foreground">
-                    {med.genericName || med.barcode || "—"}
+                    {med.barcode ? (
+                      <span className="font-mono text-foreground" dir="ltr">
+                        {med.barcode}
+                      </span>
+                    ) : (
+                      med.genericName || "—"
+                    )}
+                    {med.dosageForm
+                      ? ` · ${formatDosageFormLabel(med.dosageForm, t)}`
+                      : ""}
                     {med.concentration ? ` · ${med.concentration}` : ""}
                   </div>
                 </div>

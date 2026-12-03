@@ -5,7 +5,9 @@ import Modal from "@/components/shared/modal/Modal";
 import AppForm from "@/components/shared/app-form/AppForm";
 import AppInput from "@/components/shared/app-input/AppInput";
 import AppMoneyInput from "@/components/shared/app-money-input/AppMoneyInput";
+import AppSelectOptions from "@/components/shared/app-select-options/AppSelectOptions";
 import { useT } from "@/i18n/LocaleProvider";
+import { getDosageFormOptions } from "@/lib/dosageForm";
 import { parseMinor } from "@/lib/money";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
 import { createMedicineAction } from "@/services/actions/medicines.action";
@@ -13,7 +15,11 @@ import { notify } from "@/services/utils/helpers/alerts";
 import { isObjectId } from "@/services/utils/helpers/validators";
 import type { Medicine } from "@/services/types/medicine_interface";
 
-const FORM_COMPONENTS = { input: AppInput, money: AppMoneyInput };
+const FORM_COMPONENTS = {
+  input: AppInput,
+  money: AppMoneyInput,
+  select: AppSelectOptions,
+};
 
 const looksLikeBarcode = (s: string) =>
   /^[0-9]{6,20}$/.test(s.trim()) || s.trim().startsWith("(01)");
@@ -95,7 +101,7 @@ export default function QuickCreateMedicineModal({
             barcode: isBarcodeQuery ? trimmed : "",
             activeIngredient: "",
             concentration: "",
-            dosageForm: "Tablets",
+            dosageForm: "Tablet",
             manufacturer: "",
             unitOfMeasurement: "box",
             purchasePriceMajor: "",
@@ -140,8 +146,11 @@ export default function QuickCreateMedicineModal({
             },
             {
               name: "dosageForm",
-              type: "input",
+              type: "select",
               label: t("medicine.dosageForm"),
+              props: {
+                options: getDosageFormOptions(t),
+              },
             },
             {
               name: "manufacturer",

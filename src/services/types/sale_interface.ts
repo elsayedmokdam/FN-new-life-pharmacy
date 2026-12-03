@@ -1,4 +1,5 @@
 import type {
+  CustomerType,
   PaymentMethod,
   ReturnCondition,
   SalePaymentStatus,
@@ -90,6 +91,7 @@ export interface SaleInvoiceItem {
   _id: string;
   medicineId: string;
   medicineName: string;
+  barcode?: string;
   scannedBarcode?: string;
   packageUnit?: string;
   conversionFactor?: number;
@@ -99,6 +101,7 @@ export interface SaleInvoiceItem {
   saleUnitPriceMinor?: number;
   quantity: number;
   returnedQuantity: number;
+  remainingReturnable?: number;
   unitPriceMinor: number;
   unitSellingPriceMinor?: number;
   discountMinor: number;
@@ -148,6 +151,7 @@ export interface SaleCustomerSnapshot {
   phone: string;
   normalizedPhone?: string;
   name?: string;
+  customerType?: CustomerType;
   address?: string;
 }
 
@@ -199,6 +203,7 @@ export interface CreateSalePayload {
   customer?: {
     phone: string;
     name?: string;
+    customerType?: CustomerType;
     address?: string;
   };
   items: Array<{

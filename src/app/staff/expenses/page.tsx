@@ -17,7 +17,7 @@ export default async function StaffExpensesPage() {
       <PageHeader
         icon={<FiDollarSign className="size-5" />}
         title={t("expense.title")}
-        subtitle={t("app.cashOnlyBadge")}
+        // subtitle={t("app.cashOnlyBadge")}
       />
       {!catRes.ok ? (
         <div className="p-6">

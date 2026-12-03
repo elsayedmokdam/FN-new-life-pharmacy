@@ -24,7 +24,7 @@ export default async function StaffDashboardPage() {
       <PageHeader
         icon={<FiHome className="size-5" />}
         title={t("nav.dashboard")}
-        subtitle={t("app.cashOnlyBadge")}
+        // subtitle={t("app.cashOnlyBadge")}
       />
       {!res.ok ? (
         <div className="p-6">

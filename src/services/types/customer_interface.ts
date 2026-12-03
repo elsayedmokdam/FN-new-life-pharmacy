@@ -1,5 +1,5 @@
 import type { Paginated } from "./api_interface";
-import type { CustomerLedgerType, PaymentMethod } from "./enums";
+import type { CustomerLedgerType, CustomerType, PaymentMethod } from "./enums";
 import type { SaleInvoice } from "./sale_interface";
 
 export interface Customer {
@@ -9,6 +9,7 @@ export interface Customer {
   phone: string;
   normalizedPhone: string;
   name?: string;
+  customerType?: CustomerType;
   address?: string;
   notes?: string;
   balanceMinor?: number;
@@ -21,6 +22,7 @@ export interface Customer {
 export interface CreateCustomerPayload {
   phone: string;
   name?: string;
+  customerType?: CustomerType;
   address?: string;
   notes?: string;
 }
@@ -28,6 +30,7 @@ export interface CreateCustomerPayload {
 export interface UpdateCustomerPayload {
   phone?: string;
   name?: string;
+  customerType?: CustomerType;
   address?: string;
   notes?: string;
   status?: "active" | "inactive";
@@ -72,6 +75,7 @@ export interface RecordCustomerCollectionPayload {
   paymentMethod: PaymentMethod;
   referenceNumber?: string;
   note?: string;
+  idempotencyKey?: string;
 }
 
 export interface CustomerCollectionResult {
@@ -90,4 +94,5 @@ export interface AdjustCustomerBalancePayload {
   deltaMinor: number;
   reason: string;
   branchId?: string;
+  idempotencyKey?: string;
 }

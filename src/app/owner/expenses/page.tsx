@@ -31,7 +31,7 @@ export default async function OwnerExpensesPage() {
       <PageHeader
         icon={<FiDollarSign className="size-5" />}
         title={t("expense.title")}
-        subtitle={t("app.cashOnlyBadge")}
+        // subtitle={t("app.cashOnlyBadge")}
       />
       {err ? (
         <div className="p-6">

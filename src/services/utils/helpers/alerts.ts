@@ -1,11 +1,45 @@
 "use client";
 
 import toast, { ToastOptions } from "react-hot-toast";
-import type { HttpErrorShape } from "../http";
+import { networkMonitor } from "@/lib/networkMonitor";
+import { classifyHttpError, type HttpErrorShape } from "../httpError";
 
 type ToastType = "success" | "error" | "loading" | "custom";
 
+/**
+ * Short micro-burst window (ms) that collapses accidental same-tick / React StrictMode
+ * double-invocations of the exact same toast while still allowing legitimate consecutive
+ * user notifications (e.g., scanning or saving items in sequence).
+ */
+const MICRO_BURST_MS = 250;
+const recentToasts = new Map<string, number>();
+
+function isMicroBurstDuplicate(type: ToastType, message: string): boolean {
+  if (type === "loading") return false;
+  const normalized = `${type}:${message.trim()}`;
+  const now = Date.now();
+  const prev = recentToasts.get(normalized);
+  if (prev !== undefined && now - prev < MICRO_BURST_MS) {
+    return true;
+  }
+  recentToasts.set(normalized, now);
+  if (recentToasts.size > 50) {
+    for (const [k, ts] of recentToasts.entries()) {
+      if (now - ts >= MICRO_BURST_MS) recentToasts.delete(k);
+    }
+  }
+  return false;
+}
+
+/** Internal test helper to clear micro-burst state between unit tests. */
+export function __resetNotifyDedupForTests(): void {
+  recentToasts.clear();
+}
+
 function showToast(type: ToastType, message: string, config?: ToastOptions) {
+  if (isMicroBurstDuplicate(type, message)) {
+    return undefined;
+  }
   switch (type) {
     case "success":
       return toast.success(message, config);
@@ -33,8 +67,37 @@ export const notify = {
 
   loading: (message: string) => showToast("loading", message),
 
-  /** Shows backend validation `issues` joined by newline if present, else `message`. */
-  apiError: (error: Pick<HttpErrorShape, "message" | "issues">): void => {
+  /**
+   * Shows backend validation `issues` joined by newline if present, else `message`.
+   * Coordinates with the centralized `networkMonitor`:
+   * - HTTP 4xx, 401/403 (auth), and 5xx server errors ALWAYS display their exact message.
+   * - Expected network disconnection / timeout errors notify `networkMonitor` and
+   *   suppress generic duplicate toasts (represented instead by the persistent banner),
+   *   unless `options.isCriticalMutation` is true and no inline alert is shown.
+   */
+  apiError: (
+    error: Pick<HttpErrorShape, "message" | "issues"> &
+      Partial<Pick<HttpErrorShape, "status" | "kind">>,
+    options?: { isCriticalMutation?: boolean },
+  ): void => {
+    const hasStatusOrKind =
+      error.status !== undefined || error.kind !== undefined;
+    if (hasStatusOrKind) {
+      const kind = classifyHttpError({
+        status: error.status ?? 500,
+        kind: error.kind,
+        message: error.message,
+      });
+      if (kind === "network" || kind === "timeout") {
+        networkMonitor.reportRequestFailure(kind);
+        if (
+          !options?.isCriticalMutation &&
+          networkMonitor.shouldSuppressErrorToast(kind)
+        ) {
+          return;
+        }
+      }
+    }
     showToast(
       "error",
       error.issues?.length ? error.issues.join("\n") : error.message,

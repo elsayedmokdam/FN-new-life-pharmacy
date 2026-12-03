@@ -7,7 +7,29 @@ import type { LookupMedicine } from "../types/medicine_interface";
 
 export const ROUTE_URL = "/medicines/lookup";
 
-export const lookupMedicinesService = async (params: { barcode?: string; q?: string; branchId?: string; limit?: string | number } = {}): Promise<HttpResult<ApiResponse<LookupMedicine[]>>> => {
+export const lookupMedicinesService = async (
+  params: {
+    barcode?: string;
+    q?: string;
+    branchId?: string;
+    limit?: string | number;
+    includeArchived?: boolean | "true" | "false";
+  } = {},
+): Promise<HttpResult<ApiResponse<LookupMedicine[]>>> => {
   const token = await getAccessToken();
-  return httpClient.get<ApiResponse<LookupMedicine[]>>(`${BASE_URL}/medicines/lookup${toQuery(params)}`, { requiredAuthToken: true, token });
+  const normalizedParams = {
+    ...params,
+    ...(params.includeArchived !== undefined
+      ? {
+          includeArchived:
+            params.includeArchived === true || params.includeArchived === "true"
+              ? "true"
+              : "false",
+        }
+      : {}),
+  };
+  return httpClient.get<ApiResponse<LookupMedicine[]>>(
+    `${BASE_URL}/medicines/lookup${toQuery(normalizedParams)}`,
+    { requiredAuthToken: true, token },
+  );
 };

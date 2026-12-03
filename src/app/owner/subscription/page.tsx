@@ -17,7 +17,7 @@ export default async function MySubscriptionPage() {
       <PageHeader
         icon={<FiCreditCard className="size-5" />}
         title={t("subscription.myTitle")}
-        subtitle={t("app.cashOnlyBadge")}
+        // subtitle={t("app.cashOnlyBadge")}
       />
       {!res.ok ? (
         <div className="p-6">

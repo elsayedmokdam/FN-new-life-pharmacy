@@ -35,7 +35,7 @@ export default async function OwnerSalesPage() {
       <PageHeader
         icon={<FiFileText className="size-5" />}
         title={t("sales.title")}
-        subtitle={t("app.cashOnlyBadge")}
+        // subtitle={t("app.cashOnlyBadge")}
       />
       {err ? (
         <div className="p-6">

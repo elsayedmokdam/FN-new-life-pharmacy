@@ -37,7 +37,10 @@ import BarcodeInput from "@/components/shared/barcode-scanner/BarcodeInput";
 import CameraScannerDialog from "@/components/shared/barcode-scanner/CameraScannerDialog";
 import GS1DataPreview from "@/components/shared/barcode-scanner/GS1DataPreview";
 import UnknownBarcodeDialog from "@/components/shared/barcode-scanner/UnknownBarcodeDialog";
+import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
+import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { formatDate, futureISO, todayISO } from "@/lib/format";
 import { compressInvoiceFile } from "@/lib/image-compress";
 import { minorToInput, parseMinor, parseRateBps, percentOf } from "@/lib/money";
@@ -55,6 +58,8 @@ import {
   updatePurchaseAction,
 } from "@/services/actions/purchases.action";
 import { confirmDialog, notify } from "@/services/utils/helpers/alerts";
+import { isConnectivityError } from "@/services/utils/httpError";
+import { safeAction } from "@/services/utils/safeAction";
 import { isObjectId } from "@/services/utils/helpers/validators";
 import type { Paginated } from "@/services/types/api_interface";
 import type {
@@ -154,6 +159,8 @@ export default function PurchasesView({
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [pending, startTransition] = useTransition();
+  const singleFlight = useSingleFlight();
+  const purchaseTxGuard = useTransactionGuard("purchase");
   const [ocrLoading, setOcrLoading] = useState(false);
   const first = useRef(true);
 
@@ -178,6 +185,10 @@ export default function PurchasesView({
   const [ocrWarnings, setOcrWarnings] = useState<string[]>([]);
   const [zoom, setZoom] = useState(1);
   const [items, setItems] = useState<DraftItem[]>([emptyItem()]);
+  const itemsRef = useRef<DraftItem[]>(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   const [scanLoading, setScanLoading] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [lastScannedGs1, setLastScannedGs1] = useState<ParsedBarcodeInfo | null>(
@@ -249,6 +260,7 @@ export default function PurchasesView({
     rowIndex: number,
     med: Medicine,
     hints?: PurchaseTransferHints,
+    options?: { silent?: boolean },
   ) => {
     if (!med?._id || !isObjectId(med._id)) {
       notify.error(t("app.errorGeneric"));
@@ -297,7 +309,9 @@ export default function PurchasesView({
         };
       }),
     );
-    notify.success(t("purchase.medicineLinked"));
+    if (!options?.silent) {
+      notify.success(t("purchase.medicineLinked"));
+    }
     window.setTimeout(() => purchaseScanRef.current?.focus(), 40);
   };
 
@@ -305,6 +319,7 @@ export default function PurchasesView({
     med: Medicine,
     scan: ScanBarcodeResult,
     hints?: PurchaseTransferHints,
+    options?: { silent?: boolean },
   ) => {
     if (!med?._id || !isObjectId(med._id)) {
       notify.error(t("app.errorGeneric"));
@@ -343,34 +358,36 @@ export default function PurchasesView({
       stripsPerPack: med.isStripBased ? Math.max(2, med.stripsPerPack ?? 2) : 1,
     };
 
-    setItems((prev) => {
-      const incomingBatch = parsed.batchNumber?.trim() || "";
-      const incomingExpiry = parsed.expiryDate || "";
+    const prev = itemsRef.current;
+    const incomingBatch = parsed.batchNumber?.trim() || "";
+    const incomingExpiry = parsed.expiryDate || "";
 
-      // Increment existing line if same medicine + compatible batch/expiry (also refresh edited master fields!)
-      const existingIdx = prev.findIndex((row) => {
-        if (row.medicineId !== med._id) return false;
-        if (incomingBatch && row.batchNumber !== incomingBatch) return false;
-        if (incomingExpiry && row.expiryDate !== incomingExpiry) return false;
-        return true;
-      });
-      if (existingIdx >= 0) {
-        const next = [...prev];
-        next[existingIdx] = {
-          ...next[existingIdx],
-          ...masterMeta,
-          medicineLabel: med.brandName,
-          typedQuery: med.brandName,
-          quantity: next[existingIdx].quantity + stepQty,
-          purchasePriceMajor:
-            transferredPurchaseMajor || next[existingIdx].purchasePriceMajor,
-          sellingPriceMajor:
-            transferredSellingMajor || next[existingIdx].sellingPriceMajor,
-        };
-        notify.success(t("scanner.purchaseQtyIncremented"));
-        return next;
-      }
+    // Increment existing line if same medicine + compatible batch/expiry (also refresh edited master fields!)
+    const existingIdx = prev.findIndex((row) => {
+      if (row.medicineId !== med._id) return false;
+      if (incomingBatch && row.batchNumber !== incomingBatch) return false;
+      if (incomingExpiry && row.expiryDate !== incomingExpiry) return false;
+      return true;
+    });
 
+    let nextItems: DraftItem[];
+    let toastMsg: string;
+
+    if (existingIdx >= 0) {
+      nextItems = [...prev];
+      nextItems[existingIdx] = {
+        ...nextItems[existingIdx],
+        ...masterMeta,
+        medicineLabel: med.brandName,
+        typedQuery: med.brandName,
+        quantity: nextItems[existingIdx].quantity + stepQty,
+        purchasePriceMajor:
+          transferredPurchaseMajor || nextItems[existingIdx].purchasePriceMajor,
+        sellingPriceMajor:
+          transferredSellingMajor || nextItems[existingIdx].sellingPriceMajor,
+      };
+      toastMsg = t("scanner.purchaseQtyIncremented");
+    } else {
       // Fill the first completely untouched empty row if present (prevents leaving blank starter rows behind)
       const emptyIdx = prev.findIndex(
         (row) =>
@@ -393,15 +410,19 @@ export default function PurchasesView({
         expiryDate: incomingExpiry || futureISO(365),
       };
       if (emptyIdx >= 0) {
-        const next = [...prev];
-        next[emptyIdx] = newLine;
-        notify.success(t("scanner.purchaseAdded"));
-        return next;
+        nextItems = [...prev];
+        nextItems[emptyIdx] = newLine;
+      } else {
+        nextItems = [...prev, newLine];
       }
+      toastMsg = t("scanner.purchaseAdded");
+    }
 
-      notify.success(t("scanner.purchaseAdded"));
-      return [...prev, newLine];
-    });
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    if (!options?.silent) {
+      notify.success(toastMsg);
+    }
   };
 
   const handlePurchaseBarcodeScan = async (rawCode: string) => {
@@ -652,37 +673,57 @@ export default function PurchasesView({
       };
     });
 
-    startTransition(async () => {
-      const res = editingId
-        ? await updatePurchaseAction(editingId, {
-            supplierId,
-            supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
-            invoiceDate,
-            statedTotalMinor: statedMinor > 0 ? statedMinor : undefined,
-            items: mappedItems,
-          })
-        : await createPurchaseAction({
-            branchId: branchId || branches[0]?._id || "",
-            supplierId,
-            supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
-            invoiceDate,
-            source,
-            ocrJobId,
-            invoiceFileId,
-            statedTotalMinor: statedMinor > 0 ? statedMinor : undefined,
-            idempotencyKey: draftIdempotencyKey,
-            items: mappedItems,
-          });
+    void singleFlight.run("save-purchase", () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await safeAction(() =>
+              editingId
+                ? updatePurchaseAction(editingId, {
+                    supplierId,
+                    supplierInvoiceNumber:
+                      supplierInvoiceNumber.trim() || undefined,
+                    invoiceDate,
+                    statedTotalMinor: statedMinor > 0 ? statedMinor : undefined,
+                    items: mappedItems,
+                  })
+                : createPurchaseAction({
+                    branchId: branchId || branches[0]?._id || "",
+                    supplierId,
+                    supplierInvoiceNumber:
+                      supplierInvoiceNumber.trim() || undefined,
+                    invoiceDate,
+                    source,
+                    ocrJobId,
+                    invoiceFileId,
+                    statedTotalMinor: statedMinor > 0 ? statedMinor : undefined,
+                    idempotencyKey: draftIdempotencyKey,
+                    items: mappedItems,
+                  }),
+            );
 
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("purchase.savedPending"));
-      resetWorkbench();
-      setMode("list");
-      refresh(1);
-    });
+            if (!res.ok) {
+              if (!editingId && isConnectivityError(res.error)) {
+                purchaseTxGuard.markUnconfirmed(draftIdempotencyKey);
+                return;
+              }
+              return notify.apiError(res.error, { isCriticalMutation: true });
+            }
+            purchaseTxGuard.clearUnconfirmed();
+            notify.success(t("purchase.savedPending"));
+            resetWorkbench();
+            setMode("list");
+            refresh(1);
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const onApprove = async (p: PurchaseInvoice) => {
+    if (singleFlight.isInFlight(`approve:${p._id}`)) return;
     const ok = await confirmDialog({
       title: p.invoiceNumber,
       text: t("purchase.confirmApprove"),
@@ -691,30 +732,42 @@ export default function PurchasesView({
       danger: false,
     });
     if (!ok) return;
-    startTransition(async () => {
-      const res = await approvePurchaseAction(p._id, {});
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("purchase.approvedSuccess"));
-      refresh();
-    });
+    void singleFlight.run(`approve:${p._id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await approvePurchaseAction(p._id, {});
+            if (!res.ok) return notify.apiError(res.error);
+            notify.success(t("purchase.approvedSuccess"));
+            refresh();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const onRejectConfirm = async (reason: string) => {
     if (!rejectTarget) return;
-    const res = await rejectPurchaseAction(rejectTarget._id, reason);
-    if (!res.ok) return notify.apiError(res.error);
-    notify.success(t("app.updatedSuccess"));
-    setRejectTarget(null);
-    refresh();
+    await singleFlight.run(`reject:${rejectTarget._id}`, async () => {
+      const res = await rejectPurchaseAction(rejectTarget._id, reason);
+      if (!res.ok) return notify.apiError(res.error);
+      notify.success(t("app.updatedSuccess"));
+      setRejectTarget(null);
+      refresh();
+    });
   };
 
   const onCancelConfirm = async (reason: string) => {
     if (!cancelTarget) return;
-    const res = await cancelPurchaseAction(cancelTarget._id, reason);
-    if (!res.ok) return notify.apiError(res.error);
-    notify.success(t("app.updatedSuccess"));
-    setCancelTarget(null);
-    refresh();
+    await singleFlight.run(`cancel:${cancelTarget._id}`, async () => {
+      const res = await cancelPurchaseAction(cancelTarget._id, reason);
+      if (!res.ok) return notify.apiError(res.error);
+      notify.success(t("app.updatedSuccess"));
+      setCancelTarget(null);
+      refresh();
+    });
   };
 
   const openDetail = (id: string) => {
@@ -1024,6 +1077,9 @@ export default function PurchasesView({
                 onOpenCamera={() => setCameraOpen(true)}
                 placeholder={t("scanner.purchaseScanBar")}
                 loading={scanLoading}
+                enablePartialSearch
+                partialSearchBranchId={branchId || undefined}
+                partialSearchIncludeCatalog
                 globalWedge={
                   mode === "workbench" &&
                   !cameraOpen &&
@@ -1500,10 +1556,29 @@ export default function PurchasesView({
                   />
                 )}
 
-                <AppButton type="submit" loading={pending}>
+                <AppButton
+                  type="submit"
+                  loading={pending}
+                  disabled={purchaseTxGuard.isUnconfirmed}
+                >
                   {t("app.save")}
                 </AppButton>
               </div>
+              {purchaseTxGuard.isUnconfirmed && (
+                <UnconfirmedTransactionAlert
+                  verifying={purchaseTxGuard.verifying}
+                  onVerify={() =>
+                    void purchaseTxGuard.verify({
+                      onAlreadyCompleted: () => {
+                        resetWorkbench();
+                        setMode("list");
+                        refresh(1);
+                      },
+                    })
+                  }
+                  onDismiss={purchaseTxGuard.clearUnconfirmed}
+                />
+              )}
             </form>
           </div>
         </div>
@@ -1630,7 +1705,9 @@ export default function PurchasesView({
         scanResult={unknownScan}
         branchId={branchId || undefined}
         canManage={canManageMedicines}
-        onResolved={(med, scan) => applyScannedMedicineToPurchase(med, scan)}
+        onResolved={(med, scan) =>
+          applyScannedMedicineToPurchase(med, scan, undefined, { silent: true })
+        }
         onRetryScan={() => setCameraOpen(true)}
         onManualBarcode={(code) => void handlePurchaseBarcodeScan(code)}
       />
@@ -1644,7 +1721,9 @@ export default function PurchasesView({
         }}
         onCreated={(med) => {
           if (quickCreateTarget) {
-            linkCreatedMedicineToRow(quickCreateTarget.rowIndex, med);
+            linkCreatedMedicineToRow(quickCreateTarget.rowIndex, med, undefined, {
+              silent: true,
+            });
           }
         }}
       />
@@ -1658,7 +1737,7 @@ export default function PurchasesView({
         }}
         onConfirmed={(med, req, hints) => {
           if (req.source === "ocr_item" && req.rowIndex !== undefined) {
-            linkCreatedMedicineToRow(req.rowIndex, med, hints);
+            linkCreatedMedicineToRow(req.rowIndex, med, hints, { silent: true });
           } else {
             applyScannedMedicineToPurchase(
               med,
@@ -1686,6 +1765,7 @@ export default function PurchasesView({
                 branchStock: null,
               },
               hints,
+              { silent: true },
             );
           }
         }}

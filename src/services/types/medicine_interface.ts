@@ -95,6 +95,8 @@ export interface Medicine {
   activeIngredient?: string;
   concentration?: string;
   dosageForm?: string;
+  legacyDosageForm?: string | null;
+  dosageFormReviewRequired?: boolean;
   packageSize?: string;
   unitOfMeasurement?: string;
   isStripBased?: boolean;
@@ -139,6 +141,8 @@ export interface CreateMedicinePayload {
   activeIngredient?: string;
   concentration?: string;
   dosageForm?: string;
+  legacyDosageForm?: string | null;
+  dosageFormReviewRequired?: boolean;
   packageSize?: string;
   unitOfMeasurement?: string;
   isStripBased?: boolean;
@@ -254,6 +258,8 @@ export interface UpdateMedicinePayload {
   activeIngredient?: string;
   concentration?: string;
   dosageForm?: string;
+  legacyDosageForm?: string | null;
+  dosageFormReviewRequired?: boolean;
   packageSize?: string;
   unitOfMeasurement?: string;
   imageUrl?: string;
@@ -263,4 +269,42 @@ export interface UpdateMedicinePayload {
   defaultPurchasePriceMinor?: number;
   defaultSellingPriceMinor?: number;
   minStockThreshold?: number;
+}
+
+export interface PartialBarcodeMatch {
+  source: "pharmacy" | "catalog";
+  matchType: "exact" | "prefix";
+  medicineId: string | null;
+  catalogRefId: string | null;
+  brandName: string;
+  brandNameAr?: string;
+  genericName?: string;
+  manufacturer?: string;
+  activeIngredient?: string;
+  dosageForm?: string;
+  concentration?: string;
+  packageSize?: string;
+  unitOfMeasurement?: string;
+  isStripBased: boolean;
+  stripsPerPack: number;
+  packagingType?: PackagingType;
+  matchedBarcode: string;
+  matchedBarcodes: string[];
+  sellingPriceMinor: number;
+  stripSellingPriceMinor: number;
+  purchasePriceMinor?: number;
+  hasDuplicateBarcode?: boolean;
+  availableQuantity?: number;
+  availableCompletePacks?: number;
+  availableLooseStrips?: number;
+  stockStatus?: StockStatus;
+}
+
+export interface PartialBarcodeSearchResult {
+  query: string;
+  normalizedPrefix: string;
+  minLength: number;
+  exactCount: number;
+  prefixCount: number;
+  results: PartialBarcodeMatch[];
 }

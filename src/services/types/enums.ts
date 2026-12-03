@@ -11,17 +11,40 @@ export type BranchStatus = "active" | "inactive";
 export type SupplierStatus = "active" | "inactive";
 export type MedicineScope = "global" | "tenant";
 export type MedicineStatus = "active" | "archived";
+export type DosageForm =
+  | "Tablet"
+  | "Capsule"
+  | "Syrup"
+  | "Injection"
+  | "Cream"
+  | "Ointment"
+  | "Suppository"
+  | "Drops"
+  | "Spray"
+  | "Suspension"
+  | "Gel"
+  | "Sachet"
+  | "Ampoule"
+  | "Vial"
+  | "Inhaler"
+  | "Lotion"
+  | "Solution"
+  | "Powder"
+  | "Other";
+
 export type PackagingType =
   | "whole_pack"
   | "strip_pack"
   | "bottle"
-  | "tube"
+  | "cream"
+  | "ointment"
   | "ampoule"
   | "vial"
   | "sachet"
   | "suppository"
   | "other";
 export type SaleUnit = "pack" | "strip";
+export type CustomerType = "individual" | "institution";
 export type SubscriptionPlanStatus = "active" | "archived";
 export type SubscriptionStatus =
   | "active"

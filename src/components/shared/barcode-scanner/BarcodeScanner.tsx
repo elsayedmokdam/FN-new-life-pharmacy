@@ -199,6 +199,8 @@ function BarcodeScannerBody({
             value={manualValue}
             onChange={setManualValue}
             clearOnScan={false}
+            enablePartialSearch={mode === "lookup-or-create"}
+            partialSearchBranchId={branchId}
             onScan={handleScannedCode}
           />
 

@@ -1,4 +1,13 @@
 import { cookies, headers as getRequestHeaders } from "next/headers";
+import {
+  classifyHttpError,
+  type HttpErrorKind,
+  type HttpErrorShape,
+  type HttpResult,
+} from "./httpError";
+
+export type { HttpErrorKind, HttpErrorShape, HttpResult };
+export { classifyHttpError };
 
 export interface HttpConfig {
   successMessage?: string;
@@ -9,19 +18,6 @@ export interface HttpConfig {
   /** "0" = English, "1" = Arabic (maps to BN-new-life-pharmacy LanguageEnum) */
   language?: "0" | "1";
 }
-
-export interface HttpErrorShape {
-  message: string;
-  status: number;
-  /** Validation messages sent by the API in `issues` */
-  issues?: string[];
-  data?: any;
-  statusText?: string;
-}
-
-export type HttpResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; error: HttpErrorShape };
 
 const DEFAULT_CONFIG: Required<Omit<HttpConfig, "language">> & {
   language?: "0" | "1";
@@ -95,7 +91,7 @@ const STATUS_MESSAGES: Record<number, string> = {
 
 function buildError(err: any, res?: Response, data?: any): HttpErrorShape {
   if (err?.name === "AbortError") {
-    return { message: "Request timeout", status: 408 };
+    return { message: "Request timeout", status: 408, kind: "timeout" };
   }
 
   if (res) {
@@ -103,10 +99,12 @@ function buildError(err: any, res?: Response, data?: any): HttpErrorShape {
       ? data.issues.filter((i: unknown) => typeof i === "string")
       : undefined;
 
+    const status = res.status;
     return {
       message:
-        data?.message || STATUS_MESSAGES[res.status] || "Something went wrong",
-      status: res.status,
+        data?.message || STATUS_MESSAGES[status] || "Something went wrong",
+      status,
+      kind: classifyHttpError({ status, message: "" }),
       issues: issues?.length ? issues : undefined,
       data,
       statusText: res.statusText,
@@ -116,6 +114,7 @@ function buildError(err: any, res?: Response, data?: any): HttpErrorShape {
   return {
     message: err?.message || "Network error",
     status: 0,
+    kind: "network",
   };
 }
 

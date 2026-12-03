@@ -8,6 +8,7 @@ import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
 import IsEmpty from "@/components/shared/is-empty/IsEmpty";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { formatDateTime } from "@/lib/format";
 import { useAppDispatch } from "@/redux/store/hooks";
 import { setUnread } from "@/redux/store/slices/uiSlice";
@@ -35,12 +36,14 @@ export default function NotificationsView({
     "",
   );
   const [pending, startTransition] = useTransition();
+  const singleFlight = useSingleFlight();
   const first = useRef(true);
 
   const fetchList = (
     nextPage = page,
     nextUnread = unreadOnly,
     nextStatus = statusFilter,
+    isCancelled?: () => boolean,
   ) => {
     startTransition(async () => {
       const res = await getNotificationsAction({
@@ -49,6 +52,7 @@ export default function NotificationsView({
         unread: nextUnread ? "true" : undefined,
         status: nextStatus || undefined,
       });
+      if (isCancelled?.()) return;
       if (!res.ok) return notify.apiError(res.error);
       setData(res.data.data);
       dispatch(setUnread(res.data.data.meta.unreadCount ?? 0));
@@ -60,34 +64,62 @@ export default function NotificationsView({
       first.current = false;
       return;
     }
-    fetchList(page, unreadOnly, statusFilter);
+    let cancelled = false;
+    fetchList(page, unreadOnly, statusFilter, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, unreadOnly, statusFilter]);
 
   const onMarkRead = (id: string) => {
-    startTransition(async () => {
-      const res = await markNotificationReadAction(id);
-      if (!res.ok) return notify.apiError(res.error);
-      fetchList();
-    });
+    void singleFlight.run(`read:${id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await markNotificationReadAction(id);
+            if (!res.ok) return notify.apiError(res.error);
+            fetchList();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const onResolve = (id: string) => {
-    startTransition(async () => {
-      const res = await resolveNotificationAction(id);
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("app.updatedSuccess"));
-      fetchList();
-    });
+    void singleFlight.run(`resolve:${id}`, () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await resolveNotificationAction(id);
+            if (!res.ok) return notify.apiError(res.error);
+            notify.success(t("app.updatedSuccess"));
+            fetchList();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const onMarkAll = () => {
-    startTransition(async () => {
-      const res = await markAllNotificationsReadAction();
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("app.updatedSuccess"));
-      fetchList(1, unreadOnly, statusFilter);
-    });
+    void singleFlight.run("mark-all", () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await markAllNotificationsReadAction();
+            if (!res.ok) return notify.apiError(res.error);
+            notify.success(t("app.updatedSuccess"));
+            fetchList(1, unreadOnly, statusFilter);
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   return (

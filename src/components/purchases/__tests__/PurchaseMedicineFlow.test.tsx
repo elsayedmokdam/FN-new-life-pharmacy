@@ -29,6 +29,19 @@ vi.mock("@/services/actions/catalog.action", () => ({
 vi.mock("@/services/actions/medicines.action", () => ({
   lookupMedicinesAction: (...args: unknown[]) => mockLookup(...args),
   scanMedicineBarcodeAction: (...args: unknown[]) => mockScanMed(...args),
+  searchBarcodesAction: vi.fn().mockResolvedValue({
+    ok: true,
+    data: {
+      data: {
+        query: "",
+        normalizedPrefix: "",
+        minLength: 3,
+        exactCount: 0,
+        prefixCount: 0,
+        results: [],
+      },
+    },
+  }),
   createMedicineAction: (...args: unknown[]) => mockCreateMed(...args),
   addMedicineBarcodeAction: vi.fn(),
 }));

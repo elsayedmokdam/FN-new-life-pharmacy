@@ -13,8 +13,14 @@ import AppButton from "@/components/shared/app-button/AppButton";
 import AppForm from "@/components/shared/app-form/AppForm";
 import AppInput from "@/components/shared/app-input/AppInput";
 import AppMoneyInput from "@/components/shared/app-money-input/AppMoneyInput";
+import AppSelectOptions from "@/components/shared/app-select-options/AppSelectOptions";
 import MedicinePicker from "@/components/shared/medicine-picker/MedicinePicker";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
+import {
+  getDosageFormOptions,
+  normalizeDosageFormClient,
+} from "@/lib/dosageForm";
 import { parseMinor } from "@/lib/money";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
 import {
@@ -31,7 +37,11 @@ import type {
 } from "@/services/types/medicine_interface";
 import GS1DataPreview from "./GS1DataPreview";
 
-const FORM_COMPONENTS = { input: AppInput, money: AppMoneyInput };
+const FORM_COMPONENTS = {
+  input: AppInput,
+  money: AppMoneyInput,
+  select: AppSelectOptions,
+};
 
 export interface UnknownBarcodeDialogProps {
   open: boolean;
@@ -72,6 +82,7 @@ function UnknownBarcodeBody({
   const [conversionFactor, setConversionFactor] = useState("1");
   const [manualInput, setManualInput] = useState(scanResult.parsed.barcode);
   const [pending, startTransition] = useTransition();
+  const singleFlight = useSingleFlight();
 
   const schema = useMemo(
     () => $SCHEMAS_REPOSITORY.Pharmacy.medicineSchema(t),
@@ -87,54 +98,65 @@ function UnknownBarcodeBody({
       return;
     }
     const factor = Math.max(1, parseInt(conversionFactor, 10) || 1);
-    startTransition(async () => {
-      const res = await addMedicineBarcodeAction(selectedMed._id, {
-        barcode: scanResult.parsed.raw || scanResult.parsed.barcode,
-        format: scanResult.parsed.format,
-        barcodeType,
-        packageUnit: packageUnit.trim() || selectedMed.unitOfMeasurement || "box",
-        conversionFactor: factor,
-        source: "scanner",
-        isVerified: true,
+    void singleFlight.run("link-barcode", () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const res = await addMedicineBarcodeAction(selectedMed._id, {
+              barcode: scanResult.parsed.raw || scanResult.parsed.barcode,
+              format: scanResult.parsed.format,
+              barcodeType,
+              packageUnit:
+                packageUnit.trim() || selectedMed.unitOfMeasurement || "box",
+              conversionFactor: factor,
+              source: "scanner",
+              isVerified: true,
+            });
+            if (!res.ok) return notify.apiError(res.error);
+            if (!res.data.data?._id || !isObjectId(res.data.data._id)) {
+              notify.error(t("app.errorGeneric"));
+              return;
+            }
+            notify.success(t("scanner.linkSuccess"));
+            onResolved(res.data.data, scanResult);
+            onClose();
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
+  };
+
+  const handleCreateSubmit = async (values: Record<string, string>) => {
+    await singleFlight.run("create-unknown-medicine", async () => {
+      const res = await createMedicineAction({
+        brandName: values.brandName.trim(),
+        brandNameAr: values.brandNameAr?.trim() || undefined,
+        genericName: values.genericName?.trim() || undefined,
+        barcode: values.barcode?.trim() || scanResult.parsed.barcode,
+        activeIngredient: values.activeIngredient?.trim() || undefined,
+        concentration: values.concentration?.trim() || undefined,
+        dosageForm: values.dosageForm?.trim() || undefined,
+        manufacturer: values.manufacturer?.trim() || undefined,
+        unitOfMeasurement: values.unitOfMeasurement?.trim() || "box",
+        defaultPurchasePriceMinor: values.purchasePriceMajor
+          ? (parseMinor(values.purchasePriceMajor) ?? 0)
+          : 0,
+        defaultSellingPriceMinor: values.sellingPriceMajor
+          ? (parseMinor(values.sellingPriceMajor) ?? 0)
+          : 0,
+        minStockThreshold: Number(values.minStockThreshold ?? 10),
       });
       if (!res.ok) return notify.apiError(res.error);
       if (!res.data.data?._id || !isObjectId(res.data.data._id)) {
         notify.error(t("app.errorGeneric"));
         return;
       }
-      notify.success(t("scanner.linkSuccess"));
+      notify.success(t("app.createdSuccess"));
       onResolved(res.data.data, scanResult);
       onClose();
     });
-  };
-
-  const handleCreateSubmit = async (values: Record<string, string>) => {
-    const res = await createMedicineAction({
-      brandName: values.brandName.trim(),
-      brandNameAr: values.brandNameAr?.trim() || undefined,
-      genericName: values.genericName?.trim() || undefined,
-      barcode: values.barcode?.trim() || scanResult.parsed.barcode,
-      activeIngredient: values.activeIngredient?.trim() || undefined,
-      concentration: values.concentration?.trim() || undefined,
-      dosageForm: values.dosageForm?.trim() || undefined,
-      manufacturer: values.manufacturer?.trim() || undefined,
-      unitOfMeasurement: values.unitOfMeasurement?.trim() || "box",
-      defaultPurchasePriceMinor: values.purchasePriceMajor
-        ? (parseMinor(values.purchasePriceMajor) ?? 0)
-        : 0,
-      defaultSellingPriceMinor: values.sellingPriceMajor
-        ? (parseMinor(values.sellingPriceMajor) ?? 0)
-        : 0,
-      minStockThreshold: Number(values.minStockThreshold ?? 10),
-    });
-    if (!res.ok) return notify.apiError(res.error);
-    if (!res.data.data?._id || !isObjectId(res.data.data._id)) {
-      notify.error(t("app.errorGeneric"));
-      return;
-    }
-    notify.success(t("app.createdSuccess"));
-    onResolved(res.data.data, scanResult);
-    onClose();
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
@@ -322,7 +344,9 @@ function UnknownBarcodeBody({
               barcode: scanResult.parsed.barcode,
               activeIngredient: firstSuggestion?.activeIngredient ?? "",
               concentration: firstSuggestion?.concentration ?? "",
-              dosageForm: firstSuggestion?.dosageForm ?? "Tablets",
+              dosageForm:
+                normalizeDosageFormClient(firstSuggestion?.dosageForm) ||
+                "Tablet",
               manufacturer: firstSuggestion?.manufacturer ?? "",
               unitOfMeasurement: "box",
               purchasePriceMajor: "",
@@ -349,7 +373,12 @@ function UnknownBarcodeBody({
                 label: t("medicine.activeIngredient"),
               },
               { name: "concentration", type: "input", label: t("medicine.concentration") },
-              { name: "dosageForm", type: "input", label: t("medicine.dosageForm") },
+              {
+                name: "dosageForm",
+                type: "select",
+                label: t("medicine.dosageForm"),
+                props: { options: getDosageFormOptions(t) },
+              },
               { name: "manufacturer", type: "input", label: t("medicine.manufacturer") },
               { name: "unitOfMeasurement", type: "input", label: t("medicine.unit") },
               {

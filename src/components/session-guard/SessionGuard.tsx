@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { notify } from "@/services/utils/helpers/alerts";
@@ -15,10 +15,16 @@ export default function SessionGuard({
   const router = useRouter();
   const { t } = useT();
   const [timedOut, setTimedOut] = useState(false);
+  const hasNotifiedRef = useRef(false);
   const isExpired = sessionExpired || !!session?.error || timedOut;
 
   useEffect(() => {
-    if (!isExpired) return;
+    if (!isExpired) {
+      hasNotifiedRef.current = false;
+      return;
+    }
+    if (hasNotifiedRef.current) return;
+    hasNotifiedRef.current = true;
     notify.error(t("auth.sessionExpired"));
     signOut({ redirect: false }).then(() => {
       router.push("/signin");

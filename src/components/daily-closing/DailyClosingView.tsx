@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   FiCheckCircle,
   FiDownload,
@@ -14,8 +14,12 @@ import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import ReasonDialog from "@/components/shared/modal/ReasonDialog";
+import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
+import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { formatDate, todayISO } from "@/lib/format";
+import { makeIdempotencyKey } from "@/lib/idempotency";
 import { parseMinor } from "@/lib/money";
 import { useAppSelector } from "@/redux/store/hooks";
 import {
@@ -25,6 +29,8 @@ import {
   reopenDailyClosingAction,
 } from "@/services/actions/dailyClosing.action";
 import { notify } from "@/services/utils/helpers/alerts";
+import { isConnectivityError } from "@/services/utils/httpError";
+import { safeAction } from "@/services/utils/safeAction";
 import type { Paginated } from "@/services/types/api_interface";
 import type {
   DailyClosingRecord,
@@ -63,6 +69,9 @@ export default function DailyClosingView({
   const [preview, setPreview] = useState<DailyClosingSummary | null>(
     initialPreview,
   );
+  const singleFlight = useSingleFlight();
+  const closingTxGuard = useTransactionGuard("daily_closing");
+  const closingKeyRef = useRef<string>(makeIdempotencyKey("dc"));
   const [history, setHistory] = useState<Paginated<DailyClosingRecord>>(
     initialHistory,
   );
@@ -118,24 +127,44 @@ export default function DailyClosingView({
 
   const handleCloseDay = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!branchId || !canClose) return;
-    startTransition(async () => {
-      const res = await createDailyClosingAction({
-        branchId,
-        closingDate,
-        openingCashMinor: openingCashMajor.trim()
-          ? (parseMinor(openingCashMajor) ?? undefined)
-          : undefined,
-        actualCashMinor: actualMinor,
-        notes: notes.trim() || undefined,
-      });
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("closing.closedSuccess"));
-      setActualCashMajor("");
-      setNotes("");
-      loadPreview(branchId, closingDate);
-      loadHistory(1, branchId);
-    });
+    if (!branchId || !canClose || closingTxGuard.isUnconfirmed) return;
+    void singleFlight.run("daily-closing-submit", () =>
+      new Promise<void>((resolve) => {
+        startTransition(async () => {
+          try {
+            const idempotencyKey = closingKeyRef.current;
+            const res = await safeAction(() =>
+              createDailyClosingAction({
+                branchId,
+                closingDate,
+                openingCashMinor: openingCashMajor.trim()
+                  ? (parseMinor(openingCashMajor) ?? undefined)
+                  : undefined,
+                actualCashMinor: actualMinor,
+                notes: notes.trim() || undefined,
+                idempotencyKey,
+              }),
+            );
+            if (!res.ok) {
+              if (isConnectivityError(res.error)) {
+                closingTxGuard.markUnconfirmed(idempotencyKey);
+                return;
+              }
+              return notify.apiError(res.error, { isCriticalMutation: true });
+            }
+            closingTxGuard.clearUnconfirmed();
+            closingKeyRef.current = makeIdempotencyKey("dc");
+            notify.success(t("closing.closedSuccess"));
+            setActualCashMajor("");
+            setNotes("");
+            loadPreview(branchId, closingDate);
+            loadHistory(1, branchId);
+          } finally {
+            resolve();
+          }
+        });
+      }),
+    );
   };
 
   const handleReopenConfirm = async (reason: string) => {
@@ -492,10 +521,29 @@ export default function DailyClosingView({
                     className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
                   />
 
+                  {closingTxGuard.isUnconfirmed && (
+                    <UnconfirmedTransactionAlert
+                      verifying={closingTxGuard.verifying}
+                      onVerify={() =>
+                        void closingTxGuard.verify({
+                          onAlreadyCompleted: () => {
+                            closingKeyRef.current = makeIdempotencyKey("dc");
+                            setActualCashMajor("");
+                            setNotes("");
+                            loadPreview(branchId, closingDate);
+                            loadHistory(1, branchId);
+                          },
+                        })
+                      }
+                      onDismiss={closingTxGuard.clearUnconfirmed}
+                    />
+                  )}
+
                   <AppButton
                     type="submit"
                     className="h-11 w-full"
                     loading={pending}
+                    disabled={closingTxGuard.isUnconfirmed}
                   >
                     <FiLock className="size-4" />
                     {t("closing.submitCloseDay")}

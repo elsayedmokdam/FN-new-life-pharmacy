@@ -26,7 +26,7 @@ export default async function ReportsPage() {
       <PageHeader
         icon={<FiBarChart2 className="size-5" />}
         title={t("report.title")}
-        subtitle={t("app.cashOnlyBadge")}
+        // subtitle={t("app.cashOnlyBadge")}
       />
       {!res.ok ? (
         <div className="p-6">

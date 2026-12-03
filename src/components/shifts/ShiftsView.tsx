@@ -14,7 +14,9 @@ import AppSelectOptions from "@/components/shared/app-select-options/AppSelectOp
 import AppTextarea from "@/components/shared/app-textarea/AppTextarea";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
+import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { formatDateTime } from "@/lib/format";
 import { parseMinor } from "@/lib/money";
 import { useAppSelector } from "@/redux/store/hooks";
@@ -29,6 +31,8 @@ import {
   openShiftAction,
 } from "@/services/actions/shifts.action";
 import { confirmDialog, notify } from "@/services/utils/helpers/alerts";
+import { isConnectivityError } from "@/services/utils/httpError";
+import { safeAction } from "@/services/utils/safeAction";
 import type { Paginated } from "@/services/types/api_interface";
 import type {
   ActiveShift,
@@ -71,6 +75,7 @@ export default function ShiftsView({
   const [shiftPage, setShiftPage] = useState(1);
   const [detail, setDetail] = useState<ShiftDetailPayload | null>(null);
   const [pending, startTransition] = useTransition();
+  const handoverTxGuard = useTransactionGuard("shift_handover");
   const first = useRef(true);
 
   const openSchema = useMemo(
@@ -161,7 +166,7 @@ export default function ShiftsView({
     actualCashMajor: string;
     notes?: string;
   }) => {
-    if (!shift) return;
+    if (!shift || handoverTxGuard.isUnconfirmed) return;
     const ok = await confirmDialog({
       title: t("shift.blindHandover"),
       text: t("shift.confirmHandover"),
@@ -171,12 +176,22 @@ export default function ShiftsView({
     });
     if (!ok) return;
 
-    const res = await handoverShiftAction(shift._id, {
-      actualCashMinor: parseMinor(values.actualCashMajor) ?? 0,
-      notes: values.notes?.trim() || undefined,
-      idempotencyKey: `ho-${shift._id}`,
-    });
-    if (!res.ok) return notify.apiError(res.error);
+    const idempotencyKey = `ho-${shift._id}`;
+    const res = await safeAction(() =>
+      handoverShiftAction(shift._id, {
+        actualCashMinor: parseMinor(values.actualCashMajor) ?? 0,
+        notes: values.notes?.trim() || undefined,
+        idempotencyKey,
+      }),
+    );
+    if (!res.ok) {
+      if (isConnectivityError(res.error)) {
+        handoverTxGuard.markUnconfirmed(idempotencyKey);
+        return;
+      }
+      return notify.apiError(res.error, { isCriticalMutation: true });
+    }
+    handoverTxGuard.clearUnconfirmed();
     // Strictly blind confirmation toast — never reveals expected cash or discrepancies
     notify.success(t("shift.handoverSubmitted"));
     setShift(null);
@@ -381,6 +396,19 @@ export default function ShiftsView({
                   },
                 ]}
               />
+              {handoverTxGuard.isUnconfirmed && (
+                <UnconfirmedTransactionAlert
+                  verifying={handoverTxGuard.verifying}
+                  onVerify={() =>
+                    void handoverTxGuard.verify({
+                      onAlreadyCompleted: () => {
+                        setShift(null);
+                      },
+                    })
+                  }
+                  onDismiss={handoverTxGuard.clearUnconfirmed}
+                />
+              )}
             </div>
 
             {/* Cash Movement Card */}

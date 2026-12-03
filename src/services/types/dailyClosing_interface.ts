@@ -63,4 +63,5 @@ export interface CreateDailyClosingPayload {
   openingCashMinor?: number;
   actualCashMinor: number;
   notes?: string;
+  idempotencyKey?: string;
 }

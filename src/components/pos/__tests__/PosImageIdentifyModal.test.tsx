@@ -119,7 +119,7 @@ describe("PosImageIdentifyModal", () => {
     expect(onConfirm).not.toHaveBeenCalled();
 
     const confirmButtons = screen.getAllByRole("button", {
-      name: /Confirm & Add to Cart/i,
+      name: /Confirm & Add to (?:Invoice|Cart)/i,
     });
     expect(confirmButtons).toHaveLength(2);
     expect((confirmButtons[0] as HTMLButtonElement).disabled).toBe(false);

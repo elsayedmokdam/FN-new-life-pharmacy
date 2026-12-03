@@ -61,6 +61,15 @@ export function inferDefaultPackaging(params: {
 } {
   const combined = `${params.dosageForm || ""} ${params.nameEn || ""} ${params.nameAr || ""}`;
   const u = Math.max(1, Math.trunc(params.units || 1));
+  if (/\b(?:oint(?:ments?)?)\b|مرهم/i.test(combined)) {
+    return { isStripBased: false, stripsPerPack: 1, packagingType: "ointment" };
+  }
+  if (/\b(?:creams?)\b|كريم/i.test(combined)) {
+    return { isStripBased: false, stripsPerPack: 1, packagingType: "cream" };
+  }
+  if (/\b(?:supp(?:ositor(?:y|ies))?|ovules?)\b|لبوس|تحاميل/i.test(combined)) {
+    return { isStripBased: false, stripsPerPack: 1, packagingType: "suppository" };
+  }
   if (NON_STRIP_RX.test(combined)) {
     return { isStripBased: false, stripsPerPack: 1, packagingType: "whole_pack" };
   }

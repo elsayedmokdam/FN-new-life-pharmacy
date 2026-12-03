@@ -45,6 +45,7 @@ export default function OwnerDashboardView({
     }
     if (periodVal.period === "custom" && (!periodVal.from || !periodVal.to))
       return;
+    let cancelled = false;
     startTransition(async () => {
       const res = await getOwnerDashboardAction({
         period: periodVal.period,
@@ -52,9 +53,13 @@ export default function OwnerDashboardView({
         to: periodVal.to || undefined,
         branchId: selectedBranchId || undefined,
       });
+      if (cancelled) return;
       if (res.ok) setData(res.data.data);
       else notify.apiError(res.error);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [periodVal, selectedBranchId]);
 
   const k = data.kpis;

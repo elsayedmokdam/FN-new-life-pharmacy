@@ -66,9 +66,12 @@ export async function verifySalesReturnAction(payload: {
 }
 
 export async function searchReturnableSalesAction(params: {
+  medicineId?: string;
+  q?: string;
   barcode?: string;
   medicineName?: string;
   invoiceNumber?: string;
+  customerId?: string;
   customerPhone?: string;
   branchId?: string;
   from?: string;
