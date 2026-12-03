@@ -22,6 +22,7 @@ import AppSelectOptions from "@/components/shared/app-select-options/AppSelectOp
 import AppDateInput from "@/components/shared/app-date-input/AppDateInput";
 import AppCheckbox from "@/components/shared/app-checkbox/AppCheckbox";
 import { useT } from "@/i18n/LocaleProvider";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDate, todayISO } from "@/lib/format";
 import { minorToInput, parseMinor } from "@/lib/money";
 import { useAppSelector } from "@/redux/store/hooks";
@@ -150,6 +151,7 @@ export default function ExpensesView({
     const res = await createExpenseAction(payload);
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.createdSuccess"));
+    invalidateAfterMutation("expense_mutated");
     setCreateOpen(false);
     setReceiptFile(null);
     refreshExpenses(1);
@@ -165,6 +167,7 @@ export default function ExpensesView({
     });
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.updatedSuccess"));
+    invalidateAfterMutation("expense_mutated");
     setEditing(null);
     refreshExpenses();
   };
@@ -174,6 +177,7 @@ export default function ExpensesView({
     const res = await voidExpenseAction(voidTarget._id, reason);
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.updatedSuccess"));
+    invalidateAfterMutation("expense_mutated");
     setVoidTarget(null);
     refreshExpenses();
   };

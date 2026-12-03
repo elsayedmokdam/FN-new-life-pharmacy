@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import {
+  FiAlertTriangle,
   FiCheckCircle,
   FiDownload,
   FiLock,
@@ -14,11 +15,15 @@ import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import ReasonDialog from "@/components/shared/modal/ReasonDialog";
+import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import { usePreservedState, useScrollRestoration } from "@/hooks/usePreservedState";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
-import { formatDate, todayISO } from "@/lib/format";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
+import { formatDay, todayISO } from "@/lib/format";
 import { makeIdempotencyKey } from "@/lib/idempotency";
 import { parseMinor } from "@/lib/money";
 import { useAppSelector } from "@/redux/store/hooks";
@@ -40,11 +45,13 @@ import type {
 export default function DailyClosingView({
   initialBranchId,
   initialPreview,
+  initialPreviewError = null,
   initialHistory,
   isOwner,
 }: {
   initialBranchId: string;
   initialPreview: DailyClosingSummary | null;
+  initialPreviewError?: string | null;
   initialHistory: Paginated<DailyClosingRecord>;
   isOwner: boolean;
 }) {
@@ -58,63 +65,104 @@ export default function DailyClosingView({
   const canReopen =
     isOwner || Boolean(profile?.permissions?.canReopenDailyClosing);
 
+  useScrollRestoration("daily-closing");
+
   const [branchOverride, setBranchOverride] = useState("");
   const branchId =
     branchOverride || selectedBranchId || initialBranchId || branches[0]?._id || "";
-  const [closingDate, setClosingDate] = useState(todayISO());
+  const [closingDate, setClosingDate] = useState(
+    () =>
+      initialPreview?.closingDate ?? initialPreview?.businessDate ?? todayISO(),
+  );
   const [openingCashMajor, setOpeningCashMajor] = useState("");
   const [actualCashMajor, setActualCashMajor] = useState("");
   const [notes, setNotes] = useState("");
 
-  const [preview, setPreview] = useState<DailyClosingSummary | null>(
-    initialPreview,
-  );
   const singleFlight = useSingleFlight();
   const closingTxGuard = useTransactionGuard("daily_closing");
   const closingKeyRef = useRef<string>(makeIdempotencyKey("dc"));
-  const [history, setHistory] = useState<Paginated<DailyClosingRecord>>(
-    initialHistory,
-  );
-  const [page, setPage] = useState(1);
+  const [page, setPage] = usePreservedState("dailyClosing:page", 1);
   const [reopenTarget, setReopenTarget] = useState<DailyClosingRecord | null>(
     null,
   );
   const [pending, startTransition] = useTransition();
 
-  const loadPreview = (bId = branchId, date = closingDate) => {
-    if (!bId) return;
-    startTransition(async () => {
+  const ssrDate = initialPreview?.closingDate ?? initialPreview?.businessDate;
+  const previewMatchesSsr =
+    Boolean(initialPreview) &&
+    branchId === initialBranchId &&
+    (!ssrDate || ssrDate === closingDate);
+
+  // Financial preview ALWAYS revalidates live (staleTimeMs: 0) and NEVER displays stale figures on error
+  const previewQuery = useCachedQuery<DailyClosingSummary>({
+    domain: "daily-closing:preview",
+    params: { branchId, closingDate },
+    tags: ["daily-closing"],
+    staleTimeMs: 0,
+    enabled: Boolean(branchId),
+    branchIdOverride: branchId || null,
+    initialData: previewMatchesSsr && initialPreview ? initialPreview : undefined,
+    initialParamsMatch: previewMatchesSsr,
+    keepPreviousData: false,
+    clearDataOnError: true,
+    fetcher: async () => {
       const openingMinor = openingCashMajor.trim()
         ? (parseMinor(openingCashMajor) ?? undefined)
         : undefined;
       const res = await previewDailyClosingAction({
-        branchId: bId,
-        closingDate: date,
+        branchId,
+        closingDate,
         openingCashMinor: openingMinor,
       });
-      if (res.ok) setPreview(res.data.data);
-      else notify.apiError(res.error);
-    });
-  };
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data };
+    },
+  });
 
-  const loadHistory = (nextPage = page, bId = branchId) => {
-    startTransition(async () => {
+  const historyMatchesSsr = page === 1 && branchId === initialBranchId;
+  const historyQuery = useCachedQuery<Paginated<DailyClosingRecord>>({
+    domain: "daily-closing:history",
+    params: { page, branchId: branchId || "all" },
+    tags: ["daily-closing"],
+    staleTimeMs: 30_000,
+    enabled: Boolean(branchId),
+    branchIdOverride: branchId || null,
+    initialData: historyMatchesSsr ? initialHistory : undefined,
+    initialParamsMatch: historyMatchesSsr,
+    fetcher: async () => {
       const res = await getDailyClosingsAction({
-        page: nextPage,
+        page,
         limit: 20,
-        branchId: bId || undefined,
+        branchId: branchId || undefined,
       });
-      if (res.ok) setHistory(res.data.data);
-      else notify.apiError(res.error);
-    });
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data };
+    },
+  });
+
+  const preview = previewQuery.data ?? null;
+  const previewError = previewQuery.error
+    ? previewQuery.error.issues?.length
+      ? previewQuery.error.issues.join(" · ")
+      : previewQuery.error.message
+    : !preview
+      ? initialPreviewError
+      : null;
+  const history = historyQuery.data ?? initialHistory;
+  const isBusy =
+    pending || previewQuery.isLoading || previewQuery.isRefreshing;
+
+  const loadPreview = () => {
+    void previewQuery.refetch({ force: true });
   };
 
-  useEffect(() => {
-    if (!branchId) return;
-    loadPreview(branchId, closingDate);
-    loadHistory(1, branchId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branchId, closingDate]);
+  const loadHistory = (nextPage?: number) => {
+    if (nextPage !== undefined && nextPage !== page) {
+      setPage(nextPage);
+      return;
+    }
+    void historyQuery.refetch({ force: true });
+  };
 
   const actualMinor = parseMinor(actualCashMajor) ?? 0;
   const liveDiffMinor = preview ? actualMinor - preview.expectedCashMinor : 0;
@@ -157,8 +205,8 @@ export default function DailyClosingView({
             notify.success(t("closing.closedSuccess"));
             setActualCashMajor("");
             setNotes("");
-            loadPreview(branchId, closingDate);
-            loadHistory(1, branchId);
+            invalidateAfterMutation("daily_closing_changed");
+            setPage(1);
           } finally {
             resolve();
           }
@@ -173,8 +221,7 @@ export default function DailyClosingView({
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("closing.reopenedSuccess"));
     setReopenTarget(null);
-    loadPreview(branchId, closingDate);
-    loadHistory(page, branchId);
+    invalidateAfterMutation("daily_closing_changed");
   };
 
   const columns: Column<DailyClosingRecord>[] = [
@@ -190,7 +237,9 @@ export default function DailyClosingView({
       header: t("app.date"),
       cell: (r) => (
         <span className="text-xs">
-          {r.closingDate ? formatDate(r.closingDate, locale) : "—"}
+          {r.closingDate || r.businessDate
+            ? formatDay(r.closingDate ?? r.businessDate, locale)
+            : "—"}
         </span>
       ),
     },
@@ -314,13 +363,45 @@ export default function DailyClosingView({
         <AppButton
           type="button"
           variant="outline"
-          loading={pending}
-          onClick={() => loadPreview(branchId, closingDate)}
+          loading={isBusy}
+          onClick={() => loadPreview()}
         >
           <FiRefreshCw className="size-4" />
           {t("app.refresh")}
         </AppButton>
       </div>
+
+      <CachedDataNotice
+        isOfflineData={previewQuery.isOfflineData}
+        isRefreshing={previewQuery.isRefreshing}
+      />
+
+      {/* Preview Error State (never display misleading zero or stale figures) */}
+      {previewError && !preview && (
+        <div
+          role="alert"
+          data-testid="daily-closing-preview-error"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 p-4 text-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <FiAlertTriangle className="mt-0.5 size-5 shrink-0 text-destructive" />
+            <div className="space-y-0.5">
+              <div className="font-bold text-foreground">{t("error.title")}</div>
+              <p className="text-xs text-muted-foreground">{previewError}</p>
+            </div>
+          </div>
+          <AppButton
+            type="button"
+            size="sm"
+            variant="outline"
+            loading={isBusy}
+            onClick={() => loadPreview()}
+          >
+            <FiRefreshCw className="size-3.5" />
+            {t("app.retry")}
+          </AppButton>
+        </div>
+      )}
 
       {/* Live Preview Grid */}
       {preview && (
@@ -328,9 +409,17 @@ export default function DailyClosingView({
           {/* Left: Payment Methods Breakdown & Revenue Summary */}
           <div className="space-y-4 lg:col-span-7">
             <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
-              <h2 className="mb-3 text-sm font-bold">
-                {t("closing.paymentBreakdown")}
-              </h2>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold">
+                  {t("closing.paymentBreakdown")}
+                </h2>
+                <span className="rounded-lg bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+                  {formatDay(
+                    preview.closingDate ?? preview.businessDate ?? closingDate,
+                    locale,
+                  )}
+                </span>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-start text-xs">
                   <thead>
@@ -530,8 +619,8 @@ export default function DailyClosingView({
                             closingKeyRef.current = makeIdempotencyKey("dc");
                             setActualCashMajor("");
                             setNotes("");
-                            loadPreview(branchId, closingDate);
-                            loadHistory(1, branchId);
+                            invalidateAfterMutation("daily_closing_changed");
+                            setPage(1);
                           },
                         })
                       }
@@ -579,14 +668,13 @@ export default function DailyClosingView({
           columns={columns}
           rows={history.data}
           rowKey={(r) => r._id}
-          loading={pending}
+          loading={pending || historyQuery.isLoading}
           storageKey="daily-closings-history"
         />
         <TablePagination
           meta={history.meta}
           onPage={(p) => {
-            setPage(p);
-            loadHistory(p, branchId);
+            loadHistory(p);
           }}
         />
       </div>

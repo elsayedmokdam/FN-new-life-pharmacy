@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import {
   FiBookOpen,
   FiDollarSign,
@@ -21,6 +21,12 @@ import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransac
 import { useT } from "@/i18n/LocaleProvider";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import {
+  usePreservedState,
+  useScrollRestoration,
+} from "@/hooks/usePreservedState";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDateTime } from "@/lib/format";
 import { makeIdempotencyKey } from "@/lib/idempotency";
 import { parseMinor } from "@/lib/money";
@@ -58,22 +64,22 @@ export default function CustomersView({
   const canCollect =
     isOwner || profile?.permissions?.canRecordCustomerCollections !== false;
 
-  const [data, setData] = useState(initial);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const [balanceFilter, setBalanceFilter] = useState<"all" | "debt" | "credit">(
-    "all",
-  );
-  const [customerTypeFilter, setCustomerTypeFilter] = useState<
+  useScrollRestoration("customers");
+
+  const [page, setPage] = usePreservedState<number>("customers:page", 1);
+  const [search, setSearch] = usePreservedState<string>("customers:search", "");
+  const [balanceFilter, setBalanceFilter] = usePreservedState<
+    "all" | "debt" | "credit"
+  >("customers:balanceFilter", "all");
+  const [customerTypeFilter, setCustomerTypeFilter] = usePreservedState<
     "" | CustomerType
-  >("");
-  const [pending, startTransition] = useTransition();
+  >("customers:typeFilter", "");
+  const [mutationPending, startTransition] = useTransition();
   const singleFlight = useSingleFlight();
   const collectTxGuard = useTransactionGuard("customer_collection");
   const adjustTxGuard = useTransactionGuard("customer_adjustment");
   const collectKeyRef = useRef<string>(makeIdempotencyKey("col"));
   const adjustKeyRef = useRef<string>(makeIdempotencyKey("adj"));
-  const first = useRef(true);
 
   const [modal, setModal] = useState<"create" | Customer | null>(null);
   const [phone, setPhone] = useState("");
@@ -104,28 +110,53 @@ export default function CustomersView({
   const [adjustAmountMajor, setAdjustAmountMajor] = useState("");
   const [adjustReason, setAdjustReason] = useState("");
 
-  const refresh = (nextPage = page) => {
-    startTransition(async () => {
+  const customersQuery = useCachedQuery<Paginated<Customer>>({
+    domain: "customers:list",
+    params: {
+      page,
+      limit: 25,
+      search: search || undefined,
+      balanceFilter: balanceFilter === "all" ? undefined : balanceFilter,
+      customerType: customerTypeFilter || undefined,
+    },
+    tags: ["customers"],
+    staleTimeMs: 60_000,
+    gcTimeMs: 300_000,
+    initialData: initial,
+    initialParamsMatch:
+      page === 1 &&
+      !search &&
+      balanceFilter === "all" &&
+      !customerTypeFilter,
+    fetcher: async () => {
       const res = await getCustomersAction({
-        page: nextPage,
+        page,
         limit: 25,
         search: search || undefined,
         balanceFilter: balanceFilter === "all" ? undefined : balanceFilter,
         customerType: customerTypeFilter || undefined,
       });
-      if (res.ok) setData(res.data.data);
-      else notify.apiError(res.error);
-    });
-  };
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
 
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
+  const data = customersQuery.data ?? initial;
+  const pending =
+    mutationPending || customersQuery.isLoading || customersQuery.isRefreshing;
+
+  const refresh = (
+    nextPage?: number,
+    balanceChanged = false,
+  ) => {
+    invalidateAfterMutation(
+      balanceChanged ? "customer_balance_changed" : "customer_mutated",
+    );
+    if (nextPage !== undefined && nextPage !== page) {
+      setPage(nextPage);
+    } else {
+      void customersQuery.refetch({ force: true });
     }
-    refresh(page);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, search, balanceFilter, customerTypeFilter]);
+  };
 
   const openCreate = () => {
     setPhone("");
@@ -247,7 +278,7 @@ export default function CustomersView({
             collectKeyRef.current = makeIdempotencyKey("col");
             notify.success(t("customer.collectionSuccess"));
             setCollectTarget(null);
-            refresh();
+            refresh(undefined, true);
             if (ledger && ledger.customer._id === collectTarget._id) {
               openLedger(collectTarget);
             }
@@ -294,7 +325,7 @@ export default function CustomersView({
             setAdjustTarget(null);
             setAdjustAmountMajor("");
             setAdjustReason("");
-            refresh();
+            refresh(undefined, true);
           } finally {
             resolve();
           }

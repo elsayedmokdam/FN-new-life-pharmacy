@@ -13,6 +13,7 @@ import AppInput from "@/components/shared/app-input/AppInput";
 import AppTextarea from "@/components/shared/app-textarea/AppTextarea";
 import { useT } from "@/i18n/LocaleProvider";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
 import {
   createBranchAction,
@@ -45,6 +46,7 @@ export default function BranchesView({
   const schema = useMemo(() => $SCHEMAS_REPOSITORY.Pharmacy.branchSchema(t), [t]);
 
   const reload = () => {
+    invalidateAfterMutation("branch_mutated");
     startTransition(async () => {
       const res = await getBranchesAction({ limit: 100 });
       if (res.ok) setBranches(res.data.data.data);

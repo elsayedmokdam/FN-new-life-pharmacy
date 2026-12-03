@@ -4,6 +4,7 @@ export interface DailyClosingSummary {
   branchId?: string;
   branchName?: string;
   closingDate?: string;
+  businessDate?: string;
   periodStart?: string;
   periodEnd?: string;
   alreadyClosed?: boolean;

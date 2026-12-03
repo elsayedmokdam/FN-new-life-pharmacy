@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { FiClock, FiEye, FiShield } from "react-icons/fi";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
@@ -14,9 +14,13 @@ import AppSelectOptions from "@/components/shared/app-select-options/AppSelectOp
 import AppTextarea from "@/components/shared/app-textarea/AppTextarea";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
+import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import { usePreservedState, useScrollRestoration } from "@/hooks/usePreservedState";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDateTime } from "@/lib/format";
 import { parseMinor } from "@/lib/money";
 import { useAppSelector } from "@/redux/store/hooks";
@@ -67,16 +71,20 @@ export default function ShiftsView({
   const activeBranchId =
     selectedBranchId || initialBranchId || branches[0]?._id || "";
 
-  const [tab, setTab] = useState<"current" | "handovers" | "history">("current");
-  const [shift, setShift] = useState<ActiveShift | null>(initialShift);
-  const [handovers, setHandovers] = useState(initialHandovers);
-  const [handoverPage, setHandoverPage] = useState(1);
-  const [shifts, setShifts] = useState(initialShifts);
-  const [shiftPage, setShiftPage] = useState(1);
+  useScrollRestoration("shifts");
+
+  const [tab, setTab] = usePreservedState<"current" | "handovers" | "history">(
+    "shifts:tab",
+    "current",
+  );
+  const [handoverPage, setHandoverPage] = usePreservedState(
+    "shifts:handoverPage",
+    1,
+  );
+  const [shiftPage, setShiftPage] = usePreservedState("shifts:shiftPage", 1);
   const [detail, setDetail] = useState<ShiftDetailPayload | null>(null);
   const [pending, startTransition] = useTransition();
   const handoverTxGuard = useTransactionGuard("shift_handover");
-  const first = useRef(true);
 
   const openSchema = useMemo(
     () => $SCHEMAS_REPOSITORY.Pharmacy.openShiftSchema(t),
@@ -91,45 +99,72 @@ export default function ShiftsView({
     [t],
   );
 
-  const reloadCurrent = () => {
-    if (!activeBranchId) return;
-    startTransition(async () => {
+  // Active shift ALWAYS revalidates live (staleTimeMs: 0)
+  const shiftMatchesSsr = activeBranchId === initialBranchId;
+  const currentShiftQuery = useCachedQuery<ActiveShift | null>({
+    domain: "shifts:current",
+    params: { branchId: activeBranchId },
+    tags: ["shifts"],
+    staleTimeMs: 0,
+    enabled: Boolean(activeBranchId),
+    branchIdOverride: activeBranchId || null,
+    initialData: shiftMatchesSsr ? initialShift : undefined,
+    initialParamsMatch: shiftMatchesSsr,
+    notifyOnError: false,
+    fetcher: async () => {
       const res = await getCurrentShiftAction({ branchId: activeBranchId });
-      if (res.ok) setShift(res.data.data);
-    });
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data };
+    },
+  });
+
+  const handoversQuery = useCachedQuery<Paginated<ShiftHandover> | null>({
+    domain: "shifts:handovers",
+    params: { page: handoverPage, branchId: selectedBranchId || "all" },
+    tags: ["shifts"],
+    staleTimeMs: 30_000,
+    enabled: isOwner && tab === "handovers",
+    initialData:
+      handoverPage === 1 && !selectedBranchId ? initialHandovers : undefined,
+    initialParamsMatch: handoverPage === 1 && !selectedBranchId,
+    fetcher: async () => {
+      const res = await getHandoversAction({
+        page: handoverPage,
+        limit: 25,
+        branchId: selectedBranchId || undefined,
+      });
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data };
+    },
+  });
+
+  const historyQuery = useCachedQuery<Paginated<ShiftRow> | null>({
+    domain: "shifts:history",
+    params: { page: shiftPage, branchId: selectedBranchId || "all" },
+    tags: ["shifts"],
+    staleTimeMs: 30_000,
+    enabled: isOwner && tab === "history",
+    initialData:
+      shiftPage === 1 && !selectedBranchId ? initialShifts : undefined,
+    initialParamsMatch: shiftPage === 1 && !selectedBranchId,
+    fetcher: async () => {
+      const res = await getShiftsAction({
+        page: shiftPage,
+        limit: 25,
+        branchId: selectedBranchId || undefined,
+      });
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data };
+    },
+  });
+
+  const shift = currentShiftQuery.data ?? null;
+  const handovers = handoversQuery.data ?? initialHandovers;
+  const shifts = historyQuery.data ?? initialShifts;
+
+  const reloadCurrent = () => {
+    void currentShiftQuery.refetch({ force: true });
   };
-
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    reloadCurrent();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBranchId]);
-
-  useEffect(() => {
-    if (!isOwner) return;
-    if (tab === "handovers") {
-      startTransition(async () => {
-        const res = await getHandoversAction({
-          page: handoverPage,
-          limit: 25,
-          branchId: selectedBranchId || undefined,
-        });
-        if (res.ok) setHandovers(res.data.data);
-      });
-    } else if (tab === "history") {
-      startTransition(async () => {
-        const res = await getShiftsAction({
-          page: shiftPage,
-          limit: 25,
-          branchId: selectedBranchId || undefined,
-        });
-        if (res.ok) setShifts(res.data.data);
-      });
-    }
-  }, [tab, handoverPage, shiftPage, selectedBranchId, isOwner]);
 
   const onOpenShift = async (values: { openingCashMajor: string }) => {
     if (!activeBranchId) {
@@ -142,7 +177,8 @@ export default function ShiftsView({
     });
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.savedSuccess"));
-    setShift(res.data.data);
+    currentShiftQuery.setLocalData(res.data.data);
+    invalidateAfterMutation("shift_changed");
   };
 
   const onCashMovement = async (values: {
@@ -159,6 +195,7 @@ export default function ShiftsView({
     });
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.savedSuccess"));
+    invalidateAfterMutation("shift_changed");
     reloadCurrent();
   };
 
@@ -194,7 +231,8 @@ export default function ShiftsView({
     handoverTxGuard.clearUnconfirmed();
     // Strictly blind confirmation toast — never reveals expected cash or discrepancies
     notify.success(t("shift.handoverSubmitted"));
-    setShift(null);
+    currentShiftQuery.setLocalData(null);
+    invalidateAfterMutation("shift_changed");
   };
 
   const openShiftDetail = (id: string) => {
@@ -402,7 +440,8 @@ export default function ShiftsView({
                   onVerify={() =>
                     void handoverTxGuard.verify({
                       onAlreadyCompleted: () => {
-                        setShift(null);
+                        currentShiftQuery.setLocalData(null);
+                        invalidateAfterMutation("shift_changed");
                       },
                     })
                   }
@@ -452,11 +491,16 @@ export default function ShiftsView({
 
       {tab === "handovers" && isOwner && (
         <div className="space-y-4">
+          <CachedDataNotice
+            isOfflineData={handoversQuery.isOfflineData}
+            isRefreshing={handoversQuery.isRefreshing}
+            onRefresh={() => void handoversQuery.refetch({ force: true })}
+          />
           <DataTable
             columns={handoverColumns}
             rows={handovers?.data ?? []}
             rowKey={(r) => r._id}
-            loading={pending}
+            loading={pending || handoversQuery.isLoading}
             storageKey="shifts-handovers"
           />
           {handovers && (
@@ -467,11 +511,16 @@ export default function ShiftsView({
 
       {tab === "history" && isOwner && (
         <div className="space-y-4">
+          <CachedDataNotice
+            isOfflineData={historyQuery.isOfflineData}
+            isRefreshing={historyQuery.isRefreshing}
+            onRefresh={() => void historyQuery.refetch({ force: true })}
+          />
           <DataTable
             columns={shiftColumns}
             rows={shifts?.data ?? []}
             rowKey={(r) => r._id}
-            loading={pending}
+            loading={pending || historyQuery.isLoading}
             storageKey="shifts-history"
           />
           {shifts && (

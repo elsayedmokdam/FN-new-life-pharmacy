@@ -50,6 +50,7 @@ import { useT } from "@/i18n/LocaleProvider";
 import { setLocaleAction } from "@/services/actions/locale.action";
 import { setSelectedBranchAction } from "@/services/actions/branch.action";
 import { logoutAction, updateProfileAction } from "@/services/actions/auth.action";
+import { purgeAllClientCaches } from "@/lib/cacheInvalidation";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/format";
 import { roleHome } from "@/lib/roleHome";
@@ -190,6 +191,7 @@ export default function AppShell({
       : pathname === href || pathname.startsWith(`${href}/`);
 
   const logout = async () => {
+    purgeAllClientCaches();
     await logoutAction().catch(() => {});
     dispatch(setSelectedBranchId(""));
     await signOut({ redirect: false });

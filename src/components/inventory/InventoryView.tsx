@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { FiAlertOctagon, FiSliders } from "react-icons/fi";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
@@ -18,6 +18,12 @@ import BarcodeScanButton from "@/components/shared/barcode-scanner/BarcodeScanBu
 import CameraScannerDialog from "@/components/shared/barcode-scanner/CameraScannerDialog";
 import IsEmpty from "@/components/shared/is-empty/IsEmpty";
 import { useT } from "@/i18n/LocaleProvider";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import {
+  usePreservedState,
+  useScrollRestoration,
+} from "@/hooks/usePreservedState";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { decomposeStockUnits } from "@/lib/packaging";
 import { useAppSelector } from "@/redux/store/hooks";
@@ -60,7 +66,9 @@ export default function InventoryView({
   const branches = useAppSelector((s) => s.user.branches);
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
 
-  const [tab, setTab] = useState<
+  useScrollRestoration("inventory");
+
+  const [tab, setTab] = usePreservedState<
     | "stock"
     | "batches"
     | "movements"
@@ -69,26 +77,159 @@ export default function InventoryView({
     | "dead"
     | "adjust"
     | "reset"
-  >("stock");
-  const [pending, startTransition] = useTransition();
-  const first = useRef(true);
+  >("inventory:tab", "stock");
+  const [mutationPending, startTransition] = useTransition();
 
-  const [stock, setStock] = useState(initialStock);
-  const [stockPage, setStockPage] = useState(1);
-  const [search, setSearch] = useState("");
+  const [stockPage, setStockPage] = usePreservedState<number>(
+    "inventory:stockPage",
+    1,
+  );
+  const [search, setSearch] = usePreservedState<string>("inventory:search", "");
   const [cameraOpen, setCameraOpen] = useState(false);
 
-  const [batches, setBatches] = useState<Paginated<BatchRow> | null>(null);
-  const [batchPage, setBatchPage] = useState(1);
+  const [batchPage, setBatchPage] = usePreservedState<number>(
+    "inventory:batchPage",
+    1,
+  );
+  const [movPage, setMovPage] = usePreservedState<number>(
+    "inventory:movPage",
+    1,
+  );
+  const [deadDays, setDeadDays] = usePreservedState<number>(
+    "inventory:deadDays",
+    60,
+  );
 
-  const [movements, setMovements] =
-    useState<Paginated<StockMovementRow> | null>(null);
-  const [movPage, setMovPage] = useState(1);
+  const stockQuery = useCachedQuery<Paginated<StockRow>>({
+    domain: "inventory:stock",
+    params: {
+      page: stockPage,
+      limit: 25,
+      search: search || undefined,
+      branchId: selectedBranchId || undefined,
+    },
+    tags: ["inventory"],
+    staleTimeMs: 30_000,
+    gcTimeMs: 180_000,
+    initialData: initialStock,
+    initialParamsMatch: stockPage === 1 && !search,
+    enabled: tab === "stock",
+    fetcher: async () => {
+      const res = await getInventoryAction({
+        page: stockPage,
+        limit: 25,
+        search: search || undefined,
+        branchId: selectedBranchId || undefined,
+      });
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
 
-  const [lowStock, setLowStock] = useState<StockRow[] | null>(null);
-  const [expiry, setExpiry] = useState<ExpiryAlertsPayload | null>(null);
-  const [deadDays, setDeadDays] = useState(60);
-  const [dead, setDead] = useState<DeadStockPage | null>(null);
+  const batchesQuery = useCachedQuery<Paginated<BatchRow>>({
+    domain: "inventory:batches",
+    params: {
+      page: batchPage,
+      limit: 25,
+      branchId: selectedBranchId || undefined,
+    },
+    tags: ["batches", "inventory"],
+    staleTimeMs: 30_000,
+    gcTimeMs: 180_000,
+    enabled: tab === "batches",
+    fetcher: async () => {
+      const res = await getBatchesAction({
+        page: batchPage,
+        limit: 25,
+        branchId: selectedBranchId || undefined,
+      });
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
+
+  const movementsQuery = useCachedQuery<Paginated<StockMovementRow>>({
+    domain: "inventory:movements",
+    params: {
+      page: movPage,
+      limit: 25,
+      branchId: selectedBranchId || undefined,
+    },
+    tags: ["inventory"],
+    staleTimeMs: 30_000,
+    gcTimeMs: 180_000,
+    enabled: tab === "movements" && isOwner,
+    fetcher: async () => {
+      const res = await getMovementsAction({
+        page: movPage,
+        limit: 25,
+        branchId: selectedBranchId || undefined,
+      });
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
+
+  const lowStockQuery = useCachedQuery<StockRow[]>({
+    domain: "inventory:low",
+    params: { branchId: selectedBranchId || undefined },
+    tags: ["inventory"],
+    staleTimeMs: 60_000,
+    gcTimeMs: 300_000,
+    enabled: tab === "low" && isOwner,
+    fetcher: async () => {
+      const res = await getLowStockAlertsAction({
+        branchId: selectedBranchId || undefined,
+      });
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
+
+  const expiryQuery = useCachedQuery<ExpiryAlertsPayload>({
+    domain: "inventory:expiry",
+    params: { days: 90, branchId: selectedBranchId || undefined },
+    tags: ["batches", "inventory"],
+    staleTimeMs: 60_000,
+    gcTimeMs: 300_000,
+    enabled: tab === "expiry" && isOwner,
+    fetcher: async () => {
+      const res = await getExpiryAlertsAction({
+        days: 90,
+        branchId: selectedBranchId || undefined,
+      });
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
+
+  const deadQuery = useCachedQuery<DeadStockPage>({
+    domain: "inventory:dead",
+    params: { days: deadDays, limit: 100, branchId: selectedBranchId || undefined },
+    tags: ["inventory"],
+    staleTimeMs: 60_000,
+    gcTimeMs: 300_000,
+    enabled: tab === "dead" && isOwner,
+    fetcher: async () => {
+      const res = await getDeadStockAlertsAction({
+        days: deadDays,
+        limit: 100,
+        branchId: selectedBranchId || undefined,
+      });
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
+
+  const stock = stockQuery.data ?? initialStock;
+  const batches = batchesQuery.data ?? null;
+  const movements = movementsQuery.data ?? null;
+  const lowStock = lowStockQuery.data ?? null;
+  const expiry = expiryQuery.data ?? null;
+  const dead = deadQuery.data ?? null;
+  const pending =
+    mutationPending ||
+    stockQuery.isLoading ||
+    stockQuery.isRefreshing ||
+    batchesQuery.isLoading ||
+    movementsQuery.isLoading ||
+    lowStockQuery.isLoading ||
+    expiryQuery.isLoading ||
+    deadQuery.isLoading;
 
   // Adjustment state
   const [adjBranchId, setAdjBranchId] = useState(
@@ -124,12 +265,13 @@ export default function InventoryView({
       if (!res.ok) return notify.apiError(res.error);
       notify.success(t("app.savedSuccess"));
       setThresholdTarget(null);
-      setStock((prev) => ({
-        ...prev,
-        data: prev.data.map((r) =>
+      stockQuery.setLocalData({
+        ...stock,
+        data: stock.data.map((r) =>
           r._id === thresholdTarget._id ? { ...r, ...res.data.data } : r,
         ),
-      }));
+      });
+      invalidateAfterMutation("inventory_mutated");
     } finally {
       setSavingThreshold(false);
     }
@@ -139,89 +281,6 @@ export default function InventoryView({
     () => $SCHEMAS_REPOSITORY.Pharmacy.resetInventorySchema(t),
     [t],
   );
-
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    if (tab !== "stock") return;
-    let cancelled = false;
-    startTransition(async () => {
-      const res = await getInventoryAction({
-        page: stockPage,
-        limit: 25,
-        search: search || undefined,
-        branchId: selectedBranchId || undefined,
-      });
-      if (cancelled) return;
-      if (res.ok) setStock(res.data.data);
-      else notify.apiError(res.error);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [tab, stockPage, search, selectedBranchId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (tab === "batches") {
-      startTransition(async () => {
-        const res = await getBatchesAction({
-          page: batchPage,
-          limit: 25,
-          branchId: selectedBranchId || undefined,
-        });
-        if (cancelled) return;
-        if (res.ok) setBatches(res.data.data);
-        else notify.apiError(res.error);
-      });
-    } else if (tab === "movements" && isOwner) {
-      startTransition(async () => {
-        const res = await getMovementsAction({
-          page: movPage,
-          limit: 25,
-          branchId: selectedBranchId || undefined,
-        });
-        if (cancelled) return;
-        if (res.ok) setMovements(res.data.data);
-        else notify.apiError(res.error);
-      });
-    } else if (tab === "low" && isOwner) {
-      startTransition(async () => {
-        const res = await getLowStockAlertsAction({
-          branchId: selectedBranchId || undefined,
-        });
-        if (cancelled) return;
-        if (res.ok) setLowStock(res.data.data);
-        else notify.apiError(res.error);
-      });
-    } else if (tab === "expiry" && isOwner) {
-      startTransition(async () => {
-        const res = await getExpiryAlertsAction({
-          days: 90,
-          branchId: selectedBranchId || undefined,
-        });
-        if (cancelled) return;
-        if (res.ok) setExpiry(res.data.data);
-        else notify.apiError(res.error);
-      });
-    } else if (tab === "dead" && isOwner) {
-      startTransition(async () => {
-        const res = await getDeadStockAlertsAction({
-          days: deadDays,
-          limit: 100,
-          branchId: selectedBranchId || undefined,
-        });
-        if (cancelled) return;
-        if (res.ok) setDead(res.data.data);
-        else notify.apiError(res.error);
-      });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [tab, batchPage, movPage, deadDays, selectedBranchId, isOwner]);
 
   const onSubmitAdjustment = (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,6 +298,7 @@ export default function InventoryView({
         reason: adjReason.trim(),
       });
       if (!res.ok) return notify.apiError(res.error);
+      invalidateAfterMutation("inventory_mutated");
       notify.success(t("app.savedSuccess"));
       setAdjDelta("-1");
       setAdjReason("");
@@ -268,6 +328,7 @@ export default function InventoryView({
       reason: values.reason.trim(),
     });
     if (!res.ok) return notify.apiError(res.error);
+    invalidateAfterMutation("inventory_mutated");
     notify.success(
       t("inventory.resetSuccess", { units: res.data.data.totalUnitsReset }),
     );

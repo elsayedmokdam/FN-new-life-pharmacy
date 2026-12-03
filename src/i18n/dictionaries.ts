@@ -433,8 +433,12 @@ export const ar = {
   "scanner.checking": "جاري التحقق من الباركود...",
   "scanner.cameraHint": "وجّه الكاميرا نحو باركود علبة الدواء داخل الإطار.",
   "scanner.cameraStarting": "جاري تشغيل الكاميرا...",
-  "scanner.cameraUnsupported": "متصفحك الحالي لا يدعم المسح المباشر بالكاميرا (BarcodeDetector). يمكنك استخدام ماسح USB/بلوتوث أو فتح الصفحة بمتصفح Chrome / Edge.",
-  "scanner.cameraDenied": "تعذّر الوصول إلى الكاميرا. تأكد من منح إذن الكاميرا أو استخدم تبويب ماسح USB.",
+  "scanner.cameraUnsupported": "المتصفح الحالي لا يدعم الوصول إلى الكاميرا. يمكنك استخدام ماسح USB/بلوتوث أو الإدخال اليدوي أدناه.",
+  "scanner.cameraInsecureContext": "يتطلب تشغيل الكاميرا اتصالاً آمناً (HTTPS أو localhost). افتح الموقع عبر HTTPS أو استخدم ماسح USB/الإدخال اليدوي.",
+  "scanner.cameraNotFound": "لم يتم العثور على كاميرا متصلة بهذا الجهاز. يمكنك استخدام ماسح USB/بلوتوث أو الإدخال اليدوي.",
+  "scanner.cameraBusy": "الكاميرا قيد الاستخدام حالياً من قِبل تطبيق أو تبويب آخر. أغلقه ثم اضغط على إعادة المحاولة.",
+  "scanner.cameraInitFailed": "تعذّر تهيئة الكاميرا. يرجى المحاولة مرة أخرى أو استخدام الإدخال اليدوي أدناه.",
+  "scanner.cameraDenied": "تم رفض إذن الكاميرا أو حظره. اسمح بالوصول للكاميرا من إعدادات المتصفح ثم اضغط إعادة المحاولة، أو استخدم الإدخال اليدوي.",
   "scanner.switchToHardware": "استخدام ماسح USB",
   "scanner.alreadyExists": "هذا الباركود مسجل مسبقاً في دليل الأدوية",
   "scanner.editExisting": "تعديل الدواء الحالي",
@@ -1013,6 +1017,10 @@ export const ar = {
   "network.txDismissWarning": "تجاهل التحذير",
   "network.txOfflineWait": "بانتظار عودة الاتصال للتحقق من حالة العملية...",
 
+  // Smart Caching & Offline Stale Indicators
+  "cache.offlineStaleNotice": "بيانات مخزنة مؤقتاً (غير متصل بالإنترنت — قد لا تكون محدّثة)",
+  "cache.refreshingBackground": "جاري التحديث...",
+
   // Customer Accounts, Codes & Ledger
   "customer.code": "الكود",
   "customer.balance": "الرصيد",
@@ -1568,8 +1576,12 @@ export const en: Record<keyof typeof ar, string> = {
   "scanner.checking": "Checking barcode...",
   "scanner.cameraHint": "Point the camera at the medicine box barcode inside the frame.",
   "scanner.cameraStarting": "Starting camera...",
-  "scanner.cameraUnsupported": "Your current browser does not support live camera barcode detection (BarcodeDetector). Use a USB/Bluetooth scanner or open in Chrome / Edge.",
-  "scanner.cameraDenied": "Could not access camera. Please allow camera permission or switch to the USB Scanner tab.",
+  "scanner.cameraUnsupported": "Your current browser does not support camera access. Use a USB/Bluetooth scanner or manual barcode entry below.",
+  "scanner.cameraInsecureContext": "Camera access requires a secure connection (HTTPS or localhost). Open the page over HTTPS or use a USB scanner / manual entry.",
+  "scanner.cameraNotFound": "No camera device was found on this device. You can use a USB/Bluetooth scanner or manual entry below.",
+  "scanner.cameraBusy": "The camera is currently in use by another app or tab. Close it and tap Retry.",
+  "scanner.cameraInitFailed": "Could not initialize the camera. Please tap Retry or enter the barcode manually below.",
+  "scanner.cameraDenied": "Camera permission was denied or blocked. Allow camera access in your browser site settings and tap Retry, or enter manually.",
   "scanner.switchToHardware": "Use USB Scanner",
   "scanner.alreadyExists": "This barcode already exists in the catalog",
   "scanner.editExisting": "Edit Existing Medicine",
@@ -2147,6 +2159,10 @@ export const en: Record<keyof typeof ar, string> = {
   "network.txNotRecorded": "Not recorded on the server. You can safely submit again.",
   "network.txDismissWarning": "Dismiss warning",
   "network.txOfflineWait": "Waiting for connection to verify transaction status...",
+
+  // Smart Caching & Offline Stale Indicators
+  "cache.offlineStaleNotice": "Showing cached data while offline — may be outdated",
+  "cache.refreshingBackground": "Refreshing...",
 
   // Customer Accounts, Codes & Ledger
   "customer.code": "Code",

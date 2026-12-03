@@ -12,6 +12,7 @@ import {
 } from "react-icons/fi";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import BarcodeInput from "@/components/shared/barcode-scanner/BarcodeInput";
+import CameraScannerDialog from "@/components/shared/barcode-scanner/CameraScannerDialog";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
 import SearchInput from "@/components/shared/search-input/SearchInput";
@@ -20,10 +21,14 @@ import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
+import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import { usePreservedState, useScrollRestoration } from "@/hooks/usePreservedState";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDateTime } from "@/lib/format";
 import { makeIdempotencyKey } from "@/lib/idempotency";
 import { useAppSelector } from "@/redux/store/hooks";
@@ -65,19 +70,22 @@ export default function SalesView({
   const canReturn =
     isOwner || Boolean(profile?.permissions?.canProcessReturns);
 
-  const [tab, setTab] = useState<"invoices" | "returns" | "inspections">("invoices");
-  const [sales, setSales] = useState(initialSales);
-  const [returns, setReturns] = useState(initialReturns);
-  const [inspections, setInspections] = useState<ReturnInspectionRow[]>([]);
-  const [page, setPage] = useState(1);
-  const [retPage, setRetPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  useScrollRestoration("sales");
+
+  const [tab, setTab] = usePreservedState<
+    "invoices" | "returns" | "inspections"
+  >("sales:tab", "invoices");
+  const [page, setPage] = usePreservedState("sales:page", 1);
+  const [retPage, setRetPage] = usePreservedState("sales:retPage", 1);
+  const [search, setSearch] = usePreservedState("sales:search", "");
+  const [statusFilter, setStatusFilter] = usePreservedState(
+    "sales:status",
+    "",
+  );
   const [pending, startTransition] = useTransition();
   const singleFlight = useSingleFlight();
   const returnTxGuard = useTransactionGuard("sales_return");
   const returnIdempotencyKeyRef = useRef<string>(makeIdempotencyKey("ret"));
-  const first = useRef(true);
 
   const [detail, setDetail] = useState<SaleInvoice | null>(null);
   const [returnTarget, setReturnTarget] = useState<SaleInvoice | null>(null);
@@ -96,6 +104,7 @@ export default function SalesView({
 
   // Search Returnable Sales Modal (by Medicine / Barcode / Invoice # / Phone / Date)
   const [returnSearchOpen, setReturnSearchOpen] = useState(false);
+  const [retCameraOpen, setRetCameraOpen] = useState(false);
   const [retSearchBarcode, setRetSearchBarcode] = useState("");
   const [retSearchMedicine, setRetSearchMedicine] = useState("");
   const [selectedReturnMedicine, setSelectedReturnMedicine] = useState<{
@@ -125,56 +134,91 @@ export default function SalesView({
   const [verifyPhone, setVerifyPhone] = useState("");
   const [verifying, setVerifying] = useState(false);
 
-  const refreshSales = (nextPage = page) => {
-    startTransition(async () => {
+  const salesMatchesInitial =
+    page === 1 && !search && !statusFilter && !selectedBranchId;
+  const salesQuery = useCachedQuery<Paginated<SaleInvoice>>({
+    domain: "sales:list",
+    params: {
+      page,
+      search: search || undefined,
+      status: statusFilter || undefined,
+    },
+    tags: ["sales"],
+    staleTimeMs: 30_000,
+    enabled: tab === "invoices",
+    initialData: salesMatchesInitial ? initialSales : undefined,
+    initialParamsMatch: salesMatchesInitial,
+    fetcher: async () => {
       const res = await getSalesAction({
-        page: nextPage,
+        page,
         limit: 25,
         search: search || undefined,
         status: statusFilter || undefined,
         branchId: selectedBranchId || undefined,
       });
-      if (res.ok) setSales(res.data.data);
-      else notify.apiError(res.error);
-    });
-  };
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data };
+    },
+  });
 
-  const refreshReturns = (nextPage = retPage) => {
-    startTransition(async () => {
+  const returnsMatchesInitial = retPage === 1 && !selectedBranchId;
+  const returnsQuery = useCachedQuery<Paginated<SaleReturn>>({
+    domain: "sales:returns",
+    params: { page: retPage },
+    tags: ["sales-returns"],
+    staleTimeMs: 30_000,
+    enabled: tab === "returns",
+    initialData: returnsMatchesInitial ? initialReturns : undefined,
+    initialParamsMatch: returnsMatchesInitial,
+    fetcher: async () => {
       const res = await getSalesReturnsAction({
-        page: nextPage,
+        page: retPage,
         limit: 25,
         branchId: selectedBranchId || undefined,
       });
-      if (res.ok) setReturns(res.data.data);
-      else notify.apiError(res.error);
-    });
-  };
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data };
+    },
+  });
 
-  const refreshInspections = () => {
-    startTransition(async () => {
+  const inspectionsQuery = useCachedQuery<ReturnInspectionRow[]>({
+    domain: "sales:inspections",
+    params: { branchId: selectedBranchId || "all" },
+    tags: ["sales-returns"],
+    staleTimeMs: 30_000,
+    enabled: tab === "inspections",
+    fetcher: async () => {
       const res = await getReturnInspectionsAction({
         branchId: selectedBranchId || undefined,
       });
-      if (res.ok) setInspections(res.data.data ?? []);
-      else notify.apiError(res.error);
-    });
-  };
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data ?? [] };
+    },
+  });
 
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
+  const sales = salesQuery.data ?? initialSales;
+  const returns = returnsQuery.data ?? initialReturns;
+  const inspections = inspectionsQuery.data ?? [];
+
+  const refreshSales = (nextPage?: number) => {
+    if (nextPage !== undefined && nextPage !== page) {
+      setPage(nextPage);
       return;
     }
-    refreshSales(page);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, search, statusFilter, selectedBranchId]);
+    void salesQuery.refetch({ force: true });
+  };
 
-  useEffect(() => {
-    if (tab === "returns") refreshReturns(retPage);
-    if (tab === "inspections") refreshInspections();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, retPage, selectedBranchId]);
+  const refreshReturns = (nextPage?: number) => {
+    if (nextPage !== undefined && nextPage !== retPage) {
+      setRetPage(nextPage);
+      return;
+    }
+    void returnsQuery.refetch({ force: true });
+  };
+
+  const refreshInspections = () => {
+    void inspectionsQuery.refetch({ force: true });
+  };
 
   // Debounced disambiguated medicine candidate lookup for Return Invoice search
   useEffect(() => {
@@ -263,6 +307,7 @@ export default function SalesView({
             const res = await resolveReturnInspectionAction(id, { outcome });
             if (!res.ok) return notify.apiError(res.error);
             notify.success(t("return.inspectionResolved"));
+            invalidateAfterMutation("return_inspection_resolved");
             refreshInspections();
           } finally {
             resolve();
@@ -430,6 +475,7 @@ export default function SalesView({
             returnTxGuard.clearUnconfirmed();
             returnIdempotencyKeyRef.current = makeIdempotencyKey("ret");
             notify.success(t("return.success"));
+            invalidateAfterMutation("sales_return_created");
             setReturnTarget(null);
             setHighlightMedicineId(null);
             setRetSearchMatches([]);
@@ -716,11 +762,16 @@ export default function SalesView({
 
       {tab === "invoices" ? (
         <div className="space-y-4">
+          <CachedDataNotice
+            isOfflineData={salesQuery.isOfflineData}
+            isRefreshing={salesQuery.isRefreshing}
+            onRefresh={() => void salesQuery.refetch({ force: true })}
+          />
           <DataTable
             columns={saleColumns}
             rows={sales.data}
             rowKey={(r) => r._id}
-            loading={pending}
+            loading={pending || salesQuery.isLoading}
             storageKey="sales-invoices"
             toolbar={
               <div className="flex flex-wrap items-center gap-2">
@@ -758,22 +809,32 @@ export default function SalesView({
         </div>
       ) : tab === "returns" ? (
         <div className="space-y-4">
+          <CachedDataNotice
+            isOfflineData={returnsQuery.isOfflineData}
+            isRefreshing={returnsQuery.isRefreshing}
+            onRefresh={() => void returnsQuery.refetch({ force: true })}
+          />
           <DataTable
             columns={returnColumns}
             rows={returns.data}
             rowKey={(r) => r._id}
-            loading={pending}
+            loading={pending || returnsQuery.isLoading}
             storageKey="sales-returns"
           />
           <TablePagination meta={returns.meta} onPage={setRetPage} />
         </div>
       ) : (
         <div className="space-y-4">
+          <CachedDataNotice
+            isOfflineData={inspectionsQuery.isOfflineData}
+            isRefreshing={inspectionsQuery.isRefreshing}
+            onRefresh={() => void inspectionsQuery.refetch({ force: true })}
+          />
           <DataTable
             columns={inspectionColumns}
             rows={inspections}
             rowKey={(r) => r._id}
-            loading={pending}
+            loading={pending || inspectionsQuery.isLoading}
             storageKey="sales-return-inspections"
           />
         </div>
@@ -1150,6 +1211,7 @@ export default function SalesView({
                         onAlreadyCompleted: () => {
                           returnIdempotencyKeyRef.current =
                             makeIdempotencyKey("ret");
+                          invalidateAfterMutation("sales_return_created");
                           setReturnTarget(null);
                           setHighlightMedicineId(null);
                           setRetSearchMatches([]);
@@ -1287,6 +1349,7 @@ export default function SalesView({
                   clearMedicineId: true,
                 });
               }}
+              onOpenCamera={() => setRetCameraOpen(true)}
               placeholder={t("return.scanBarcodePlaceholder")}
               loading={retSearchLoading}
             />
@@ -1612,6 +1675,19 @@ export default function SalesView({
           )}
         </div>
       </Modal>
+
+      <CameraScannerDialog
+        open={retCameraOpen}
+        onClose={() => setRetCameraOpen(false)}
+        onDetect={(code) => {
+          setRetSearchBarcode(code);
+          setSelectedReturnMedicine(null);
+          void runReturnableSearch({
+            barcode: code,
+            clearMedicineId: true,
+          });
+        }}
+      />
     </div>
   );
 }

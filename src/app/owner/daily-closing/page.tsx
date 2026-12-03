@@ -36,6 +36,9 @@ export default async function OwnerDailyClosingPage() {
       <DailyClosingView
         initialBranchId={activeBranchId}
         initialPreview={previewRes && previewRes.ok ? previewRes.data.data : null}
+        initialPreviewError={
+          previewRes && !previewRes.ok ? previewRes.error.message : null
+        }
         initialHistory={
           historyRes.ok
             ? historyRes.data.data

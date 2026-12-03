@@ -12,6 +12,7 @@ import ReasonDialog from "@/components/shared/modal/ReasonDialog";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { makeIdempotencyKey } from "@/lib/idempotency";
 import { useAppSelector } from "@/redux/store/hooks";
@@ -165,6 +166,7 @@ export default function PurchaseReturnsPanel({
       }
       prTxGuard.clearUnconfirmed();
       notify.success(t("purchaseReturn.createdSuccess"));
+      invalidateAfterMutation("purchase_return_mutated");
       setCreateOpen(false);
       resetModal();
       loadReturns(1);
@@ -186,6 +188,7 @@ export default function PurchaseReturnsPanel({
       const res = await approvePurchaseReturnAction(pr._id);
       if (!res.ok) return notify.apiError(res.error);
       notify.success(t("purchaseReturn.approvedSuccess"));
+      invalidateAfterMutation("purchase_return_mutated");
       loadReturns();
     });
   };
@@ -195,6 +198,7 @@ export default function PurchaseReturnsPanel({
     const res = await rejectPurchaseReturnAction(rejectTarget._id, rejectReason);
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.updatedSuccess"));
+    invalidateAfterMutation("purchase_return_mutated");
     setRejectTarget(null);
     loadReturns();
   };
@@ -445,6 +449,7 @@ export default function PurchaseReturnsPanel({
                 onVerify={() =>
                   void prTxGuard.verify({
                     onAlreadyCompleted: () => {
+                      invalidateAfterMutation("purchase_return_mutated");
                       setCreateOpen(false);
                       resetModal();
                       loadReturns(1);

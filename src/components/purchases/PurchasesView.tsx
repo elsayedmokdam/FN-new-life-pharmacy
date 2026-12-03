@@ -37,10 +37,14 @@ import BarcodeInput from "@/components/shared/barcode-scanner/BarcodeInput";
 import CameraScannerDialog from "@/components/shared/barcode-scanner/CameraScannerDialog";
 import GS1DataPreview from "@/components/shared/barcode-scanner/GS1DataPreview";
 import UnknownBarcodeDialog from "@/components/shared/barcode-scanner/UnknownBarcodeDialog";
+import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import { usePreservedState, useScrollRestoration } from "@/hooks/usePreservedState";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDate, futureISO, todayISO } from "@/lib/format";
 import { compressInvoiceFile } from "@/lib/image-compress";
 import { minorToInput, parseMinor, parseRateBps, percentOf } from "@/lib/money";
@@ -149,20 +153,26 @@ export default function PurchasesView({
     profile?.permissions?.canCreateMedicines === true ||
     profile?.permissions?.canCreatePurchases !== false;
 
-  const [mode, setMode] = useState<"list" | "workbench">("list");
-  const [listTab, setListTab] = useState<"invoices" | "returns" | "credits">(
-    "invoices",
+  useScrollRestoration("purchases");
+
+  const [mode, setMode] = usePreservedState<"list" | "workbench">(
+    "purchases:mode",
+    "list",
   );
+  const [listTab, setListTab] = usePreservedState<
+    "invoices" | "returns" | "credits"
+  >("purchases:listTab", "invoices");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [data, setData] = useState(initial);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [page, setPage] = usePreservedState("purchases:page", 1);
+  const [search, setSearch] = usePreservedState("purchases:search", "");
+  const [statusFilter, setStatusFilter] = usePreservedState(
+    "purchases:status",
+    "",
+  );
   const [pending, startTransition] = useTransition();
   const singleFlight = useSingleFlight();
   const purchaseTxGuard = useTransactionGuard("purchase");
   const [ocrLoading, setOcrLoading] = useState(false);
-  const first = useRef(true);
 
   const [detail, setDetail] = useState<PurchaseInvoice | null>(null);
   const [rejectTarget, setRejectTarget] = useState<PurchaseInvoice | null>(null);
@@ -174,17 +184,29 @@ export default function PurchasesView({
   const [branchId, setBranchId] = useState(
     selectedBranchId || branches[0]?._id || "",
   );
-  const [supplierId, setSupplierId] = useState("");
-  const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState("");
+  const [supplierId, setSupplierId] = usePreservedState(
+    "purchases:draftSupplierId",
+    "",
+  );
+  const [supplierInvoiceNumber, setSupplierInvoiceNumber] = usePreservedState(
+    "purchases:draftInvoiceNumber",
+    "",
+  );
   const [invoiceDate, setInvoiceDate] = useState(todayISO());
-  const [statedTotalMajor, setStatedTotalMajor] = useState("");
+  const [statedTotalMajor, setStatedTotalMajor] = usePreservedState(
+    "purchases:draftStatedTotal",
+    "",
+  );
   const [source, setSource] = useState<"manual" | "ocr">("manual");
   const [ocrJobId, setOcrJobId] = useState<string | undefined>();
   const [invoiceFileId, setInvoiceFileId] = useState<string | undefined>();
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [ocrWarnings, setOcrWarnings] = useState<string[]>([]);
   const [zoom, setZoom] = useState(1);
-  const [items, setItems] = useState<DraftItem[]>([emptyItem()]);
+  const [items, setItems] = usePreservedState<DraftItem[]>(
+    "purchases:draftItems",
+    () => [emptyItem()],
+  );
   const itemsRef = useRef<DraftItem[]>(items);
   useEffect(() => {
     itemsRef.current = items;
@@ -205,28 +227,43 @@ export default function PurchasesView({
     makePurchaseIdempotencyKey,
   );
 
-  const refresh = (nextPage = page) => {
-    startTransition(async () => {
+  const matchesInitial =
+    page === 1 && !search && !statusFilter && !selectedBranchId;
+
+  const purchasesQuery = useCachedQuery<Paginated<PurchaseInvoice>>({
+    domain: "purchases:list",
+    params: {
+      page,
+      search: search || undefined,
+      status: statusFilter || undefined,
+    },
+    tags: ["purchases"],
+    staleTimeMs: 45_000,
+    enabled: mode === "list" && listTab === "invoices",
+    initialData: matchesInitial ? initial : undefined,
+    initialParamsMatch: matchesInitial,
+    fetcher: async () => {
       const res = await getPurchasesAction({
-        page: nextPage,
+        page,
         limit: 25,
         search: search || undefined,
         status: statusFilter || undefined,
         branchId: selectedBranchId || undefined,
       });
-      if (res.ok) setData(res.data.data);
-      else notify.apiError(res.error);
-    });
-  };
+      if (!res.ok) return res;
+      return { ok: true, data: res.data.data };
+    },
+  });
 
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
+  const data = purchasesQuery.data ?? initial;
+
+  const refresh = (nextPage?: number) => {
+    if (nextPage !== undefined && nextPage !== page) {
+      setPage(nextPage);
       return;
     }
-    refresh(page);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, search, statusFilter, selectedBranchId]);
+    void purchasesQuery.refetch({ force: true });
+  };
 
   // Auto-focus barcode scanner immediately whenever Purchase Workbench opens
   useEffect(() => {
@@ -711,6 +748,7 @@ export default function PurchasesView({
             }
             purchaseTxGuard.clearUnconfirmed();
             notify.success(t("purchase.savedPending"));
+            invalidateAfterMutation("purchase_saved");
             resetWorkbench();
             setMode("list");
             refresh(1);
@@ -739,6 +777,7 @@ export default function PurchasesView({
             const res = await approvePurchaseAction(p._id, {});
             if (!res.ok) return notify.apiError(res.error);
             notify.success(t("purchase.approvedSuccess"));
+            invalidateAfterMutation("purchase_approved");
             refresh();
           } finally {
             resolve();
@@ -754,6 +793,7 @@ export default function PurchasesView({
       const res = await rejectPurchaseAction(rejectTarget._id, reason);
       if (!res.ok) return notify.apiError(res.error);
       notify.success(t("app.updatedSuccess"));
+      invalidateAfterMutation("purchase_saved");
       setRejectTarget(null);
       refresh();
     });
@@ -765,6 +805,7 @@ export default function PurchasesView({
       const res = await cancelPurchaseAction(cancelTarget._id, reason);
       if (!res.ok) return notify.apiError(res.error);
       notify.success(t("app.updatedSuccess"));
+      invalidateAfterMutation("purchase_saved");
       setCancelTarget(null);
       refresh();
     });
@@ -955,11 +996,16 @@ export default function PurchasesView({
       {mode === "list" ? (
         listTab === "invoices" ? (
           <div className="space-y-4">
+            <CachedDataNotice
+              isOfflineData={purchasesQuery.isOfflineData}
+              isRefreshing={purchasesQuery.isRefreshing}
+              onRefresh={() => void purchasesQuery.refetch({ force: true })}
+            />
             <DataTable
               columns={columns}
               rows={data.data}
               rowKey={(r) => r._id}
-              loading={pending}
+              loading={pending || purchasesQuery.isLoading}
               storageKey="purchases-list"
               toolbar={
                 <div className="flex flex-wrap items-center gap-2">
@@ -1570,6 +1616,7 @@ export default function PurchasesView({
                   onVerify={() =>
                     void purchaseTxGuard.verify({
                       onAlreadyCompleted: () => {
+                        invalidateAfterMutation("purchase_saved");
                         resetWorkbench();
                         setMode("list");
                         refresh(1);

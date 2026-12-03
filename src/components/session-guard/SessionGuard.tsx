@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { notify } from "@/services/utils/helpers/alerts";
+import { purgeAllClientCaches } from "@/lib/cacheInvalidation";
 import { useT } from "@/i18n/LocaleProvider";
 
 export default function SessionGuard({
@@ -25,6 +26,7 @@ export default function SessionGuard({
     }
     if (hasNotifiedRef.current) return;
     hasNotifiedRef.current = true;
+    purgeAllClientCaches();
     notify.error(t("auth.sessionExpired"));
     signOut({ redirect: false }).then(() => {
       router.push("/signin");

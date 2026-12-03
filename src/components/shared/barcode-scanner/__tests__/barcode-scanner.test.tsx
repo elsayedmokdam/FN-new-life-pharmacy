@@ -13,19 +13,12 @@ import type {
 } from "@/services/types/medicine_interface";
 
 const mockControlsStop = vi.fn();
-const mockDecodeFromConstraints = vi.fn();
-const mockListVideoInputDevices = vi.fn();
+const mockDecodeFromStream = vi.fn();
 
 vi.mock("@zxing/browser", () => ({
-  BrowserMultiFormatReader: Object.assign(
-    vi.fn().mockImplementation(() => ({
-      decodeFromConstraints: mockDecodeFromConstraints,
-    })),
-    {
-      listVideoInputDevices: (...args: unknown[]) =>
-        mockListVideoInputDevices(...args),
-    },
-  ),
+  BrowserMultiFormatReader: vi.fn().mockImplementation(() => ({
+    decodeFromStream: (...args: unknown[]) => mockDecodeFromStream(...args),
+  })),
 }));
 
 vi.mock("@/services/actions/medicines.action", () => ({
@@ -123,52 +116,50 @@ describe("BarcodeInput & hardware scanner wedge", () => {
   });
 });
 
-describe("CameraScannerDialog", () => {
+describe("CameraScannerDialog (Hybrid BarcodeDetector + ZXing, Permissions & Cleanup)", () => {
+  const makeMockStream = () => {
+    const trackStop = vi.fn();
+    const track = {
+      stop: trackStop,
+      getCapabilities: () => ({}),
+      getSettings: () => ({ deviceId: "cam-rear" }),
+    };
+    const stream = {
+      getTracks: () => [track],
+      getVideoTracks: () => [track],
+    } as unknown as MediaStream;
+    return { stream, trackStop };
+  };
+
   beforeEach(() => {
+    vi.clearAllMocks();
+    delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+    Object.defineProperty(window, "isSecureContext", {
+      configurable: true,
+      value: true,
+    });
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
-      value: { getUserMedia: vi.fn() },
+      value: {
+        getUserMedia: vi.fn(),
+        enumerateDevices: vi.fn().mockResolvedValue([
+          { deviceId: "cam-front", label: "Front Camera", kind: "videoinput" },
+          { deviceId: "cam-rear", label: "Back Camera", kind: "videoinput" },
+        ]),
+      },
     });
   });
 
-  it("renders permission denied message gracefully when camera permission is rejected", async () => {
-    mockListVideoInputDevices.mockResolvedValue([]);
-    const permErr = Object.assign(new Error("Denied"), { name: "NotAllowedError" });
-    mockDecodeFromConstraints.mockRejectedValue(permErr);
+  it("uses @zxing/browser fallback when native BarcodeDetector is unavailable and stops tracks on detection", async () => {
+    const { stream, trackStop } = makeMockStream();
+    const getUserMedia = navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>;
+    getUserMedia.mockResolvedValue(stream);
 
-    renderWithLocale(
-      <CameraScannerDialog open onClose={vi.fn()} onDetect={vi.fn()} startImmediately />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/Could not access camera/i)).toBeInTheDocument();
-    });
-  });
-
-  it("renders unavailable message gracefully when mediaDevices is absent", async () => {
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: undefined,
-    });
-
-    renderWithLocale(
-      <CameraScannerDialog open onClose={vi.fn()} onDetect={vi.fn()} startImmediately />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/does not support live camera/i)).toBeInTheDocument();
-    });
-  });
-
-  it("detects a barcode via camera and stops tracks on detection/close", async () => {
     const onDetect = vi.fn();
     const onClose = vi.fn();
-    mockListVideoInputDevices.mockResolvedValue([
-      { deviceId: "cam-rear", label: "Back Camera", kind: "videoinput" },
-    ]);
-    mockDecodeFromConstraints.mockImplementation(
+    mockDecodeFromStream.mockImplementation(
       async (
-        _constraints: unknown,
+        _stream: unknown,
         _video: unknown,
         callback: (res: { getText: () => string }) => void,
       ) => {
@@ -190,7 +181,213 @@ describe("CameraScannerDialog", () => {
       expect(onDetect).toHaveBeenCalledWith("4006381333931");
     });
     expect(mockControlsStop).toHaveBeenCalled();
+    expect(trackStop).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("uses native BarcodeDetector automatically when supported by the browser", async () => {
+    const { stream, trackStop } = makeMockStream();
+    const getUserMedia = navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>;
+    getUserMedia.mockResolvedValue(stream);
+
+    const nativeDetect = vi.fn().mockResolvedValue([{ rawValue: "6221234567890" }]);
+    class MockBarcodeDetector {
+      static async getSupportedFormats() {
+        return ["ean_13", "code_128", "qr_code"];
+      }
+      detect = nativeDetect;
+    }
+    (window as unknown as { BarcodeDetector: unknown }).BarcodeDetector =
+      MockBarcodeDetector;
+
+    const origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
+      configurable: true,
+      get: () => 4,
+    });
+
+    const onDetect = vi.fn();
+    const onClose = vi.fn();
+    try {
+      renderWithLocale(
+        <CameraScannerDialog
+          open
+          onClose={onClose}
+          onDetect={onDetect}
+          startImmediately
+        />,
+      );
+
+      await waitFor(() => {
+        expect(onDetect).toHaveBeenCalledWith("6221234567890");
+      });
+      expect(mockDecodeFromStream).not.toHaveBeenCalled();
+      expect(trackStop).toHaveBeenCalled();
+    } finally {
+      HTMLMediaElement.prototype.play = origPlay;
+    }
+  });
+
+  it("starts camera cleanly from permission_required prompt (always-mounted video) and allows switching multiple cameras", async () => {
+    const { stream } = makeMockStream();
+    const getUserMedia = navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>;
+    getUserMedia.mockResolvedValue(stream);
+    mockDecodeFromStream.mockResolvedValue({ stop: mockControlsStop });
+
+    renderWithLocale(
+      <CameraScannerDialog
+        open
+        onClose={vi.fn()}
+        onDetect={vi.fn()}
+        startImmediately={false}
+        closeOnDetect={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: en["scanner.startCamera"] }));
+
+    const switcher = await screen.findByLabelText(en["scanner.switchCamera"]);
+    expect(switcher).toBeInTheDocument();
+
+    fireEvent.change(switcher, { target: { value: "cam-front" } });
+    await waitFor(() => {
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("retries with relaxed constraints on OverconstrainedError instead of failing", async () => {
+    const { stream } = makeMockStream();
+    const getUserMedia = navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>;
+    const overErr = Object.assign(new Error("Overconstrained"), {
+      name: "OverconstrainedError",
+    });
+    getUserMedia.mockRejectedValueOnce(overErr).mockResolvedValueOnce(stream);
+    mockDecodeFromStream.mockResolvedValue({ stop: mockControlsStop });
+
+    renderWithLocale(
+      <CameraScannerDialog open onClose={vi.fn()} onDetect={vi.fn()} startImmediately />,
+    );
+
+    await waitFor(() => {
+      expect(mockDecodeFromStream).toHaveBeenCalled();
+    });
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders distinct error messages for permission denied, no camera, camera busy, and unsupported browser", async () => {
+    const getUserMedia = navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>;
+
+    // Permission denied
+    getUserMedia.mockRejectedValueOnce(
+      Object.assign(new Error("Denied"), { name: "NotAllowedError" }),
+    );
+    const { unmount } = renderWithLocale(
+      <CameraScannerDialog open onClose={vi.fn()} onDetect={vi.fn()} startImmediately />,
+    );
+    expect(await screen.findByText(en["scanner.cameraDenied"])).toBeInTheDocument();
+    unmount();
+
+    // No camera found
+    getUserMedia.mockRejectedValueOnce(
+      Object.assign(new Error("Missing"), { name: "NotFoundError" }),
+    );
+    const r2 = renderWithLocale(
+      <CameraScannerDialog open onClose={vi.fn()} onDetect={vi.fn()} startImmediately />,
+    );
+    expect(await screen.findByText(en["scanner.cameraNotFound"])).toBeInTheDocument();
+    r2.unmount();
+
+    // Camera busy
+    getUserMedia.mockRejectedValueOnce(
+      Object.assign(new Error("Busy"), { name: "NotReadableError" }),
+    );
+    const r3 = renderWithLocale(
+      <CameraScannerDialog open onClose={vi.fn()} onDetect={vi.fn()} startImmediately />,
+    );
+    expect(await screen.findByText(en["scanner.cameraBusy"])).toBeInTheDocument();
+    r3.unmount();
+
+    // Browser lacks mediaDevices (no mention of BarcodeDetector)
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: undefined,
+    });
+    renderWithLocale(
+      <CameraScannerDialog open onClose={vi.fn()} onDetect={vi.fn()} startImmediately />,
+    );
+    const unsupportedEl = await screen.findByText(en["scanner.cameraUnsupported"]);
+    expect(unsupportedEl).toBeInTheDocument();
+    expect(unsupportedEl.textContent).not.toMatch(/BarcodeDetector/i);
+  });
+
+  it("releases tracks immediately if closed while getUserMedia is still pending", async () => {
+    const { stream, trackStop } = makeMockStream();
+    let resolveMedia!: (s: MediaStream) => void;
+    const getUserMedia = navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>;
+    getUserMedia.mockImplementation(
+      () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveMedia = resolve;
+        }),
+    );
+
+    const { unmount } = renderWithLocale(
+      <CameraScannerDialog open onClose={vi.fn()} onDetect={vi.fn()} startImmediately />,
+    );
+
+    await waitFor(() => {
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+    });
+
+    // User closes dialog BEFORE permission resolves
+    unmount();
+    resolveMedia(stream);
+
+    await waitFor(() => {
+      expect(trackStop).toHaveBeenCalled();
+    });
+  });
+
+  it("suppresses repeated identical scans within cooldown while allowing consecutive distinct barcodes", async () => {
+    const { stream } = makeMockStream();
+    const getUserMedia = navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>;
+    getUserMedia.mockResolvedValue(stream);
+
+    let emitScan!: (res: { getText: () => string }) => void;
+    mockDecodeFromStream.mockImplementation(
+      async (
+        _s: unknown,
+        _v: unknown,
+        cb: (res: { getText: () => string }) => void,
+      ) => {
+        emitScan = cb;
+        return { stop: mockControlsStop };
+      },
+    );
+
+    const onDetect = vi.fn();
+    renderWithLocale(
+      <CameraScannerDialog
+        open
+        onClose={vi.fn()}
+        onDetect={onDetect}
+        startImmediately
+        closeOnDetect={false}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mockDecodeFromStream).toHaveBeenCalled();
+    });
+
+    emitScan({ getText: () => "6221111111111" });
+    emitScan({ getText: () => "6221111111111" }); // duplicate within cooldown -> suppressed
+    emitScan({ getText: () => "6222222222222" }); // distinct consecutive -> accepted!
+
+    expect(onDetect).toHaveBeenCalledTimes(2);
+    expect(onDetect).toHaveBeenNthCalledWith(1, "6221111111111");
+    expect(onDetect).toHaveBeenNthCalledWith(2, "6222222222222");
   });
 });
 

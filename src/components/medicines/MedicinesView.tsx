@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import {
   FiArchive,
   FiCheckCircle,
@@ -32,6 +32,12 @@ import MedicineBarcodeManager from "@/components/shared/barcode-scanner/Medicine
 import UnknownBarcodeDialog from "@/components/shared/barcode-scanner/UnknownBarcodeDialog";
 import { useT } from "@/i18n/LocaleProvider";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import {
+  usePreservedState,
+  useScrollRestoration,
+} from "@/hooks/usePreservedState";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import {
   formatDosageFormLabel,
   getDosageFormOptions,
@@ -77,17 +83,27 @@ export default function MedicinesView({
   const { t } = useT();
   const singleFlight = useSingleFlight();
   const canManage = role === "owner" || role === "super_admin";
-  const [activeTab, setActiveTab] = useState<"pharmacy" | "reference">(
+  useScrollRestoration("medicines");
+
+  const [activeTab, setActiveTab] = usePreservedState<"pharmacy" | "reference">(
+    "medicines:tab",
     "pharmacy",
   );
-  const [data, setData] = useState(initial);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("active");
-  const [dosageFormFilter, setDosageFormFilter] = useState("");
-  const [sort, setSort] = useState("brandName:asc");
-  const [pending, startTransition] = useTransition();
-  const first = useRef(true);
+  const [page, setPage] = usePreservedState<number>("medicines:page", 1);
+  const [search, setSearch] = usePreservedState<string>("medicines:search", "");
+  const [statusFilter, setStatusFilter] = usePreservedState<string>(
+    "medicines:status",
+    "active",
+  );
+  const [dosageFormFilter, setDosageFormFilter] = usePreservedState<string>(
+    "medicines:dosageForm",
+    "",
+  );
+  const [sort, setSort] = usePreservedState<string>(
+    "medicines:sort",
+    "brandName:asc",
+  );
+  const [mutationPending, startTransition] = useTransition();
 
   const [modal, setModal] = useState<"create" | Medicine | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -110,29 +126,51 @@ export default function MedicinesView({
     [t],
   );
 
-  const refresh = (nextPage = page) => {
-    startTransition(async () => {
+  const medQuery = useCachedQuery<Paginated<Medicine>>({
+    domain: "medicines:list",
+    params: {
+      page,
+      limit: 25,
+      sort,
+      search: search || undefined,
+      status: statusFilter || undefined,
+      dosageForm: dosageFormFilter || undefined,
+    },
+    tags: ["medicines"],
+    staleTimeMs: 120_000,
+    gcTimeMs: 600_000,
+    initialData: initial,
+    initialParamsMatch:
+      page === 1 &&
+      !search &&
+      statusFilter === "active" &&
+      !dosageFormFilter &&
+      sort === "brandName:asc",
+    enabled: activeTab === "pharmacy",
+    fetcher: async () => {
       const res = await getMedicinesAction({
-        page: nextPage,
+        page,
         limit: 25,
         sort,
         search: search || undefined,
         status: statusFilter || undefined,
         dosageForm: dosageFormFilter || undefined,
       });
-      if (res.ok) setData(res.data.data);
-      else notify.apiError(res.error);
-    });
-  };
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
 
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
+  const data = medQuery.data ?? initial;
+  const pending = mutationPending || medQuery.isLoading || medQuery.isRefreshing;
+
+  const refresh = (nextPage?: number) => {
+    invalidateAfterMutation("medicine_mutated");
+    if (nextPage !== undefined && nextPage !== page) {
+      setPage(nextPage);
+    } else {
+      void medQuery.refetch({ force: true });
     }
-    refresh(page);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, search, statusFilter, dosageFormFilter, sort]);
+  };
 
   const onSubmit = async (values: any) => {
     const isStrip = Boolean(values.isStripBased);

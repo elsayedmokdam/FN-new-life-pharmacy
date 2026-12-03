@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
 import {
   FiAlertTriangle,
   FiBox,
@@ -16,12 +15,17 @@ import PeriodFilter, {
   PeriodValue,
 } from "@/components/shared/period-filter/PeriodFilter";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
+import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import DashboardCharts from "./DashboardCharts";
 import { useT } from "@/i18n/LocaleProvider";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import {
+  usePreservedState,
+  useScrollRestoration,
+} from "@/hooks/usePreservedState";
 import { formatDateTime } from "@/lib/format";
 import { useAppSelector } from "@/redux/store/hooks";
 import { getOwnerDashboardAction } from "@/services/actions/dashboard.action";
-import { notify } from "@/services/utils/helpers/alerts";
 import type { OwnerDashboardPayload } from "@/services/types/dashboard_interface";
 
 export default function OwnerDashboardView({
@@ -31,48 +35,62 @@ export default function OwnerDashboardView({
 }) {
   const { t, locale } = useT();
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
-  const [data, setData] = useState(initial);
-  const [periodVal, setPeriodVal] = useState<PeriodValue>({
-    period: "this_month",
-  });
-  const [pending, startTransition] = useTransition();
-  const first = useRef(true);
+  useScrollRestoration("owner-dashboard");
 
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    if (periodVal.period === "custom" && (!periodVal.from || !periodVal.to))
-      return;
-    let cancelled = false;
-    startTransition(async () => {
+  const [periodVal, setPeriodVal] = usePreservedState<PeriodValue>(
+    "dashboard:period",
+    { period: "this_month" },
+  );
+
+  const isCustomIncomplete =
+    periodVal.period === "custom" && (!periodVal.from || !periodVal.to);
+
+  const query = useCachedQuery<OwnerDashboardPayload>({
+    domain: "dashboard:owner",
+    params: {
+      period: periodVal.period,
+      from: periodVal.from || undefined,
+      to: periodVal.to || undefined,
+      branchId: selectedBranchId || undefined,
+    },
+    tags: ["dashboard"],
+    staleTimeMs: 60_000,
+    gcTimeMs: 300_000,
+    initialData: initial,
+    initialParamsMatch: periodVal.period === "this_month",
+    enabled: !isCustomIncomplete,
+    fetcher: async () => {
       const res = await getOwnerDashboardAction({
         period: periodVal.period,
         from: periodVal.from || undefined,
         to: periodVal.to || undefined,
         branchId: selectedBranchId || undefined,
       });
-      if (cancelled) return;
-      if (res.ok) setData(res.data.data);
-      else notify.apiError(res.error);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [periodVal, selectedBranchId]);
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
 
+  const data = query.data ?? initial;
+  const pending = query.isLoading || query.isRefreshing;
   const k = data.kpis;
 
   return (
     <div
-      className={`space-y-6 p-4 transition-opacity lg:p-6 ${pending ? "opacity-60" : ""}`}
+      className={`space-y-6 p-4 transition-opacity lg:p-6 ${pending ? "opacity-75" : ""}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs font-medium text-muted-foreground">
-          {data.period.from && data.period.to
-            ? `${data.period.from} — ${data.period.to}`
-            : t(`period.${periodVal.period}`)}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="text-xs font-medium text-muted-foreground">
+            {data.period.from && data.period.to
+              ? `${data.period.from} — ${data.period.to}`
+              : t(`period.${periodVal.period}`)}
+          </div>
+          <CachedDataNotice
+            isOfflineData={query.isOfflineData}
+            isRefreshing={query.isRefreshing}
+            showRefreshButton
+            onRefresh={() => void query.refetch({ force: true })}
+          />
         </div>
         <PeriodFilter value={periodVal} onChange={setPeriodVal} />
       </div>

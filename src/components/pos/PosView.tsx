@@ -29,8 +29,10 @@ import { playScanBeep } from "@/components/shared/barcode-scanner/utils/sound";
 import PosImageIdentifyModal from "./PosImageIdentifyModal";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { usePreservedState, useScrollRestoration } from "@/hooks/usePreservedState";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDosageFormLabel } from "@/lib/dosageForm";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { formatMinor, parseMinor, parseRateBps, percentOf } from "@/lib/money";
@@ -121,10 +123,12 @@ export default function PosView({
   const canDiscount =
     isOwner || Boolean(profile?.permissions?.canApplyDiscounts);
 
+  useScrollRestoration("pos");
+
   const [shift, setShift] = useState<ActiveShift | null>(initialShift);
   const [search, setSearch] = useState("");
   const [results, setResults] = useState<LookupMedicine[]>([]);
-  const [cart, setCart] = useState<CartLine[]>([]);
+  const [cart, setCart] = usePreservedState<CartLine[]>("pos:cart", []);
   const cartRef = useRef<CartLine[]>(cart);
   useEffect(() => {
     cartRef.current = cart;
@@ -132,22 +136,35 @@ export default function PosView({
   const singleFlight = useSingleFlight();
   const saleTxGuard = useTransactionGuard("sale");
   const draftIdempotencyKeyRef = useRef<string>(makePosIdempotencyKey());
-  const [invoiceDiscountType, setInvoiceDiscountType] = useState<
+  const [invoiceDiscountType, setInvoiceDiscountType] = usePreservedState<
     "amount" | "percent"
-  >("amount");
-  const [invoiceDiscountMajor, setInvoiceDiscountMajor] = useState("");
-  const [discountReason, setDiscountReason] = useState("");
+  >("pos:discountType", "amount");
+  const [invoiceDiscountMajor, setInvoiceDiscountMajor] = usePreservedState(
+    "pos:discountMajor",
+    "",
+  );
+  const [discountReason, setDiscountReason] = usePreservedState(
+    "pos:discountReason",
+    "",
+  );
   const [approverModalOpen, setApproverModalOpen] = useState(false);
   const [approverEmail, setApproverEmail] = useState("");
   const [approverPassword, setApproverPassword] = useState("");
-  const [paymentRows, setPaymentRows] = useState<PaymentDraftRow[]>([
-    { paymentMethod: "cash", amountMajor: "", referenceNumber: "" },
-  ]);
-  const [applyCustomerCredit, setApplyCustomerCredit] = useState(false);
+  const [paymentRows, setPaymentRows] = usePreservedState<PaymentDraftRow[]>(
+    "pos:payments",
+    [{ paymentMethod: "cash", amountMajor: "", referenceNumber: "" }],
+  );
+  const [applyCustomerCredit, setApplyCustomerCredit] = usePreservedState(
+    "pos:applyCredit",
+    false,
+  );
   const [transferOverpaymentToCredit, setTransferOverpaymentToCredit] =
-    useState(false);
-  const [allowPartialPayment, setAllowPartialPayment] = useState(false);
-  const [notes, setNotes] = useState("");
+    usePreservedState("pos:transferOverpay", false);
+  const [allowPartialPayment, setAllowPartialPayment] = usePreservedState(
+    "pos:allowPartial",
+    false,
+  );
+  const [notes, setNotes] = usePreservedState("pos:notes", "");
   const [lastReceipt, setLastReceipt] = useState<SaleInvoice | null>(null);
   const [submitting, startSubmit] = useTransition();
 
@@ -158,7 +175,8 @@ export default function PosView({
   const [unknownScan, setUnknownScan] = useState<ScanBarcodeResult | null>(null);
 
   // Customer linking state (Sales Invoice -> Customer)
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [selectedCustomer, setSelectedCustomer] =
+    usePreservedState<Customer | null>("pos:customer", null);
   const [customerSearch, setCustomerSearch] = useState("");
   const [customerHits, setCustomerHits] = useState<Customer[]>([]);
   const [quickAddCustOpen, setQuickAddCustOpen] = useState(false);
@@ -239,6 +257,7 @@ export default function PosView({
       setNewCustName("");
       setNewCustType("individual");
       setNewCustAddress("");
+      invalidateAfterMutation("customer_mutated");
       notify.success(t("app.createdSuccess"));
     } finally {
       setSavingCust(false);
@@ -486,7 +505,7 @@ export default function PosView({
       setResults([]);
       scanRef.current?.focus();
     },
-    [t],
+    [setCart, t],
   );
 
   const processBarcodeScan = useCallback(
@@ -852,6 +871,7 @@ export default function PosView({
             ]);
             setNotes("");
             setLastGs1(null);
+            invalidateAfterMutation("sale_created");
             notify.success(t("pos.saleSuccess"));
             scanRef.current?.focus();
           } finally {
@@ -1888,6 +1908,7 @@ export default function PosView({
                       if (result.sale) {
                         setLastReceipt(result.sale);
                       }
+                      invalidateAfterMutation("sale_created");
                       clearDraftInvoice();
                     },
                   })

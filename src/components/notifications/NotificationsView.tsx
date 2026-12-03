@@ -9,6 +9,7 @@ import TablePagination from "@/components/shared/table-pagination/TablePaginatio
 import IsEmpty from "@/components/shared/is-empty/IsEmpty";
 import { useT } from "@/i18n/LocaleProvider";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
+import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDateTime } from "@/lib/format";
 import { useAppDispatch } from "@/redux/store/hooks";
 import { setUnread } from "@/redux/store/slices/uiSlice";
@@ -79,6 +80,7 @@ export default function NotificationsView({
           try {
             const res = await markNotificationReadAction(id);
             if (!res.ok) return notify.apiError(res.error);
+            invalidateAfterMutation("notification_mutated");
             fetchList();
           } finally {
             resolve();
@@ -96,6 +98,7 @@ export default function NotificationsView({
             const res = await resolveNotificationAction(id);
             if (!res.ok) return notify.apiError(res.error);
             notify.success(t("app.updatedSuccess"));
+            invalidateAfterMutation("notification_mutated");
             fetchList();
           } finally {
             resolve();
@@ -113,6 +116,7 @@ export default function NotificationsView({
             const res = await markAllNotificationsReadAction();
             if (!res.ok) return notify.apiError(res.error);
             notify.success(t("app.updatedSuccess"));
+            invalidateAfterMutation("notification_mutated");
             fetchList(1, unreadOnly, statusFilter);
           } finally {
             resolve();

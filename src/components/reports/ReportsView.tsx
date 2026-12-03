@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useState } from "react";
 import { FiDownload, FiFileText } from "react-icons/fi";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import PeriodFilter, {
@@ -10,7 +10,13 @@ import StatCard from "@/components/shared/stat-card/StatCard";
 import Money from "@/components/shared/money/Money";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
 import AppButton from "@/components/shared/app-button/AppButton";
+import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import { useT } from "@/i18n/LocaleProvider";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import {
+  usePreservedState,
+  useScrollRestoration,
+} from "@/hooks/usePreservedState";
 import { useAppSelector } from "@/redux/store/hooks";
 import { getReportAction } from "@/services/actions/reports.action";
 import { notify } from "@/services/utils/helpers/alerts";
@@ -32,24 +38,34 @@ const REPORT_KINDS: ReportKind[] = [
 export default function ReportsView({ initial }: { initial: ReportPayload }) {
   const { t, locale } = useT();
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
+  useScrollRestoration("reports");
 
-  const [kind, setKind] = useState<ReportKind>("profit");
-  const [periodVal, setPeriodVal] = useState<PeriodValue>({
-    period: "this_month",
-  });
-  const [data, setData] = useState<ReportPayload>(initial);
-  const [pending, startTransition] = useTransition();
+  const [kind, setKind] = usePreservedState<ReportKind>("reports:kind", "profit");
+  const [periodVal, setPeriodVal] = usePreservedState<PeriodValue>(
+    "reports:period",
+    { period: "this_month" },
+  );
   const [exporting, setExporting] = useState(false);
-  const first = useRef(true);
 
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    if (periodVal.period === "custom" && (!periodVal.from || !periodVal.to))
-      return;
-    startTransition(async () => {
+  const isCustomIncomplete =
+    periodVal.period === "custom" && (!periodVal.from || !periodVal.to);
+
+  const query = useCachedQuery<ReportPayload>({
+    domain: `reports:${kind}`,
+    params: {
+      period: periodVal.period,
+      from: periodVal.from || undefined,
+      to: periodVal.to || undefined,
+      branchId: selectedBranchId || undefined,
+      lang: locale,
+    },
+    tags: ["reports"],
+    staleTimeMs: 120_000,
+    gcTimeMs: 600_000,
+    initialData: initial,
+    initialParamsMatch: kind === "profit" && periodVal.period === "this_month",
+    enabled: !isCustomIncomplete,
+    fetcher: async () => {
       const res = await getReportAction(kind, {
         period: periodVal.period,
         from: periodVal.from || undefined,
@@ -57,10 +73,12 @@ export default function ReportsView({ initial }: { initial: ReportPayload }) {
         branchId: selectedBranchId || undefined,
         lang: locale,
       });
-      if (res.ok) setData(res.data.data);
-      else notify.apiError(res.error);
-    });
-  }, [kind, periodVal, selectedBranchId, locale]);
+      return res.ok ? { ok: true, data: res.data.data } : res;
+    },
+  });
+
+  const data = query.data ?? initial;
+  const pending = query.isLoading || query.isRefreshing;
 
   const handleExport = async (format: "pdf" | "excel") => {
     setExporting(true);
@@ -135,7 +153,15 @@ export default function ReportsView({ initial }: { initial: ReportPayload }) {
   return (
     <div className="space-y-5 p-4 lg:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <PeriodFilter value={periodVal} onChange={setPeriodVal} />
+        <div className="flex flex-wrap items-center gap-2.5">
+          <PeriodFilter value={periodVal} onChange={setPeriodVal} />
+          <CachedDataNotice
+            isOfflineData={query.isOfflineData}
+            isRefreshing={query.isRefreshing}
+            showRefreshButton
+            onRefresh={() => void query.refetch({ force: true })}
+          />
+        </div>
         <div className="flex flex-wrap gap-2">
           <AppButton
             size="sm"
