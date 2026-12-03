@@ -10,9 +10,9 @@ export const importMedicineCatalogService = async (
   formData: FormData,
 ): Promise<HttpResult<ApiResponse<CatalogImportResult>>> => {
   const token = await getAccessToken();
-  return httpClient.post<ApiResponse<CatalogImportResult>>(
+  return httpClient.postForm<ApiResponse<CatalogImportResult>>(
     `${BASE_URL}/medicines/import`,
     formData,
-    { requiredAuthToken: true, token },
+    { requiredAuthToken: true, token, timeout: 60000 },
   );
 };

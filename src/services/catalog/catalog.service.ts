@@ -53,9 +53,9 @@ export const importReferenceCatalogService = async (
   formData: FormData,
 ): Promise<HttpResult<ApiResponse<CatalogImportReport>>> => {
   const token = await getAccessToken();
-  return httpClient.post<ApiResponse<CatalogImportReport>>(
+  return httpClient.postForm<ApiResponse<CatalogImportReport>>(
     `${BASE_URL}/catalog/import`,
     formData,
-    { requiredAuthToken: true, token },
+    { requiredAuthToken: true, token, timeout: 60000 },
   );
 };

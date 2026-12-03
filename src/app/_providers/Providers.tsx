@@ -14,6 +14,7 @@ import {
 import SessionGuard from "@/components/session-guard/SessionGuard";
 import NetworkStatusProvider from "@/components/network/NetworkStatusProvider";
 import CacheSessionSync from "@/components/cache/CacheSessionSync";
+import ScannerKeyboardGuardProvider from "@/components/shared/barcode-scanner/ScannerKeyboardGuardProvider";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
 import type { Dict } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/format";
@@ -66,6 +67,7 @@ export default function Providers({
       <SessionProvider refetchInterval={60} refetchOnWindowFocus>
         <Provider store={store}>
           <NetworkStatusProvider>
+            <ScannerKeyboardGuardProvider />
             <CacheSessionSync />
             <SessionGuard sessionExpired={sessionExpired} />
             {children}

@@ -14,6 +14,13 @@ import { useT } from "@/i18n/LocaleProvider";
 import { formatDosageFormLabel } from "@/lib/dosageForm";
 import { formatMinor } from "@/lib/money";
 import { decomposeStockUnits } from "@/lib/packaging";
+import {
+  isBareModifierKey,
+  isGs1SeparatorKey,
+  isPrintableScannerChar,
+  isUnmodifiedF12Key,
+  SCANNER_MAX_INTER_KEY_MS,
+} from "@/lib/scannerKeyboardGuard";
 import { cn } from "@/lib/utils";
 import { searchBarcodesAction } from "@/services/actions/medicines.action";
 import type { PartialBarcodeMatch } from "@/services/types/medicine_interface";
@@ -271,10 +278,31 @@ export default function BarcodeInput({
   });
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Defensive F12 interception when rendered standalone (Honeywell YJ-HH350-R-USB F12 prefix)
+    if (isUnmodifiedF12Key(e.nativeEvent)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
+    if (isBareModifierKey(e.key)) return;
+
+    // Preserve GS1 FNC1 / Group Separator (0x1D / Ctrl+]) inside focused BarcodeInput
+    if (isGs1SeparatorKey(e.nativeEvent)) {
+      e.preventDefault();
+      e.stopPropagation();
+      setVal(`${currentVal}\x1d`);
+      lastKeystrokeAtRef.current = Date.now();
+      return;
+    }
+
     // Detect rapid hardware-scanner bursts (< 65ms between characters)
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (isPrintableScannerChar(e.nativeEvent)) {
       const now = Date.now();
-      if (lastKeystrokeAtRef.current > 0 && now - lastKeystrokeAtRef.current < 65) {
+      if (
+        lastKeystrokeAtRef.current > 0 &&
+        now - lastKeystrokeAtRef.current < SCANNER_MAX_INTER_KEY_MS
+      ) {
         isScannerBurstRef.current = true;
       }
       lastKeystrokeAtRef.current = now;
@@ -379,6 +407,12 @@ export default function BarcodeInput({
             }}
             onChange={(e) => setVal(e.target.value)}
             onKeyDown={handleKeyDown}
+            onKeyUp={(e) => {
+              if (isUnmodifiedF12Key(e.nativeEvent)) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
             placeholder={placeholder ?? t("scanner.inputPlaceholder")}
             aria-label={placeholder ?? t("scanner.inputPlaceholder")}
             className="h-11 w-full rounded-xl border border-input bg-background ps-10 pe-16 font-mono text-sm outline-none transition focus:border-main-color focus:ring-2 focus:ring-main-color/20 disabled:opacity-60"

@@ -1,19 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FiAlertTriangle, FiCamera, FiCheck, FiImage } from "react-icons/fi";
 import Modal from "@/components/shared/modal/Modal";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Money from "@/components/shared/money/Money";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { compressInvoiceFile } from "@/lib/image-compress";
 import { posIdentifyImageAction } from "@/services/actions/sales.action";
 import { notify } from "@/services/utils/helpers/alerts";
+import { safeAction } from "@/services/utils/safeAction";
 import type {
   PosImageCandidate,
   PosImageIdentifyResult,
 } from "@/services/types/sale_interface";
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // Matches backend 8MB limit on /sales/pos/identify-image
 
 export default function PosImageIdentifyModal({
   open,
@@ -27,38 +36,83 @@ export default function PosImageIdentifyModal({
   onConfirmCandidate: (candidate: PosImageCandidate) => void;
 }) {
   const { t } = useT();
+  const singleFlight = useSingleFlight();
   const [loading, setLoading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<PosImageIdentifyResult | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  const revokePreview = () => {
+    if (previewUrlRef.current && typeof URL.revokeObjectURL === "function") {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => () => revokePreview(), []);
 
   const handleClose = () => {
+    revokePreview();
     setPreviewUrl(null);
+    setErrorMsg(null);
     setResult(null);
     onClose();
   };
 
-  const handleFile = async (rawFile: File) => {
+  const handleFile = async (rawFile: File | null | undefined) => {
     if (!branchId) {
-      notify.error(t("val.selectBranch"));
+      const msg = t("val.selectBranch");
+      setErrorMsg(msg);
+      notify.error(msg);
       return;
     }
-    setLoading(true);
-    setResult(null);
-    try {
-      const compressed = await compressInvoiceFile(rawFile);
-      setPreviewUrl(URL.createObjectURL(compressed));
-      const fd = new FormData();
-      fd.append("file", compressed);
-      fd.append("branchId", branchId);
-      const res = await posIdentifyImageAction(fd);
-      if (!res.ok) {
-        notify.apiError(res.error);
-        return;
-      }
-      setResult(res.data.data);
-    } finally {
-      setLoading(false);
+    if (!rawFile || rawFile.size <= 0) {
+      const msg = t("pos.aiImageRequired");
+      setErrorMsg(msg);
+      notify.error(msg);
+      return;
     }
+    if (!ALLOWED_IMAGE_TYPES.has(rawFile.type)) {
+      const msg = t("pos.aiImageInvalidType");
+      setErrorMsg(msg);
+      notify.error(msg);
+      return;
+    }
+
+    await singleFlight.run("pos-identify-image", async () => {
+      setLoading(true);
+      setErrorMsg(null);
+      setResult(null);
+      try {
+        const compressed = await compressInvoiceFile(rawFile);
+        if (compressed.size > MAX_IMAGE_BYTES) {
+          const msg = t("pos.aiImageTooLarge");
+          setErrorMsg(msg);
+          notify.error(msg);
+          return;
+        }
+
+        revokePreview();
+        const nextUrl = URL.createObjectURL(compressed);
+        previewUrlRef.current = nextUrl;
+        setPreviewUrl(nextUrl);
+
+        const fd = new FormData();
+        fd.append("file", compressed, compressed.name || "medicine.jpg");
+        fd.append("branchId", branchId);
+
+        const res = await safeAction(() => posIdentifyImageAction(fd));
+        if (!res.ok) {
+          setErrorMsg(res.error.message || t("app.errorGeneric"));
+          notify.apiError(res.error);
+          return;
+        }
+        setResult(res.data.data);
+      } finally {
+        setLoading(false);
+      }
+    });
   };
 
   return (
@@ -99,6 +153,17 @@ export default function PosImageIdentifyModal({
             />
           )}
         </div>
+
+        {errorMsg && !loading && (
+          <div
+            role="alert"
+            data-testid="pos-image-error"
+            className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs font-medium text-destructive"
+          >
+            <FiAlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
 
         {result && (
           <div className="space-y-3">

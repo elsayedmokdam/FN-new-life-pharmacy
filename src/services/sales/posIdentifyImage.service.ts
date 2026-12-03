@@ -10,9 +10,9 @@ export const posIdentifyImageService = async (
   formData: FormData,
 ): Promise<HttpResult<ApiResponse<PosImageIdentifyResult>>> => {
   const token = await getAccessToken();
-  return httpClient.post<ApiResponse<PosImageIdentifyResult>>(
+  return httpClient.postForm<ApiResponse<PosImageIdentifyResult>>(
     `${BASE_URL}/sales/pos/identify-image`,
     formData,
-    { requiredAuthToken: true, token },
+    { requiredAuthToken: true, token, timeout: 60000 },
   );
 };

@@ -38,7 +38,9 @@ async function createHeaders(
   // Content-Type (never set for FormData: fetch must generate the multipart boundary)
   const isFormData =
     typeof FormData !== "undefined" && options.body instanceof FormData;
-  if (!headers.has("Content-Type") && options.body && !isFormData) {
+  if (isFormData) {
+    headers.delete("Content-Type");
+  } else if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -171,21 +173,26 @@ export async function http<T = any>(
   }
 }
 
-const jsonBody = (data?: unknown) =>
-  data === undefined ? undefined : JSON.stringify(data);
+const serializeBody = (data?: unknown): BodyInit | undefined => {
+  if (data === undefined) return undefined;
+  if (typeof FormData !== "undefined" && data instanceof FormData) {
+    return data;
+  }
+  return JSON.stringify(data);
+};
 
 export const httpClient = {
   get: <T>(url: string, config?: HttpConfig) =>
     http<T>(url, { method: "GET" }, config),
 
   post: <T>(url: string, data?: unknown, config?: HttpConfig) =>
-    http<T>(url, { method: "POST", body: jsonBody(data) }, config),
+    http<T>(url, { method: "POST", body: serializeBody(data) }, config),
 
   put: <T>(url: string, data?: unknown, config?: HttpConfig) =>
-    http<T>(url, { method: "PUT", body: jsonBody(data) }, config),
+    http<T>(url, { method: "PUT", body: serializeBody(data) }, config),
 
   patch: <T>(url: string, data?: unknown, config?: HttpConfig) =>
-    http<T>(url, { method: "PATCH", body: jsonBody(data) }, config),
+    http<T>(url, { method: "PATCH", body: serializeBody(data) }, config),
 
   delete: <T>(url: string, config?: HttpConfig) =>
     http<T>(url, { method: "DELETE" }, config),
