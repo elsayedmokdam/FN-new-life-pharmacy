@@ -127,6 +127,11 @@ export interface LookupMedicine extends Medicine {
   availableCompletePacks?: number;
   availableLooseStrips?: number;
   nearestExpiryDate?: string | null;
+  nearestEligibleBatch?: FefoBatchSummary | null;
+  daysUntilExpiry?: number | null;
+  isNearExpiry?: boolean;
+  nearExpiryThresholdDays?: number;
+  eligibleBatches?: FefoBatchSummary[];
   stockStatus?: StockStatus;
 }
 
@@ -180,6 +185,8 @@ export interface FefoBatchSummary {
   batchNumber: string;
   expiryDate: string;
   remainingQuantity: number;
+  daysUntilExpiry?: number;
+  isNearExpiry?: boolean;
 }
 
 export interface FefoAllocationPreview {

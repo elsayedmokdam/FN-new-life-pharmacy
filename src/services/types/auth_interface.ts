@@ -33,6 +33,9 @@ export interface StaffPermissions {
   canApproveDiscounts?: boolean;
   canApproveReturns?: boolean;
   canViewSalesHistory?: boolean;
+  canManageDeliveryInvoices?: boolean;
+  canReconcileDeliveryCash?: boolean;
+  canCancelDeliveryInvoices?: boolean;
 
   // Medicines
   canViewMedicines?: boolean;
@@ -76,6 +79,11 @@ export interface StaffPermissions {
 
   // Admin
   canManageSettings?: boolean;
+  canManageDeliveryPersonnel?: boolean;
+  canManageShiftSchedules?: boolean;
+  canRecordSupplierPayments?: boolean;
+  canViewSupplierLedger?: boolean;
+  canViewNearExpiryAlerts?: boolean;
 }
 
 export interface UserPreferences {

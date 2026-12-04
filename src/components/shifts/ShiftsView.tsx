@@ -1,7 +1,10 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { useSearchParams } from "next/navigation";
 import { FiClock, FiEye, FiShield } from "react-icons/fi";
+import ShiftSchedulesPanel from "./ShiftSchedulesPanel";
+import ShiftAttendancePanel from "./ShiftAttendancePanel";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
@@ -73,10 +76,27 @@ export default function ShiftsView({
 
   useScrollRestoration("shifts");
 
-  const [tab, setTab] = usePreservedState<"current" | "handovers" | "history">(
-    "shifts:tab",
-    "current",
-  );
+  const searchParams = useSearchParams();
+  const profile = useAppSelector((s) => s.user.profile);
+  const canManageSchedules =
+    isOwner || Boolean(profile?.permissions?.canManageShiftSchedules);
+
+  const [tab, setTab] = usePreservedState<
+    "current" | "handovers" | "history" | "schedules" | "attendance"
+  >("shifts:tab", "current");
+
+  useEffect(() => {
+    const requested = searchParams?.get("tab");
+    if (
+      requested === "attendance" ||
+      requested === "schedules" ||
+      requested === "handovers" ||
+      requested === "history" ||
+      requested === "current"
+    ) {
+      setTab(requested);
+    }
+  }, [searchParams, setTab]);
   const [handoverPage, setHandoverPage] = usePreservedState(
     "shifts:handoverPage",
     1,
@@ -342,14 +362,27 @@ export default function ShiftsView({
 
   return (
     <div className="space-y-5 p-4 lg:p-6">
-      {isOwner && (
+      {(isOwner || canManageSchedules) && (
         <SegmentedTabs
           value={tab}
           onChange={setTab}
           options={[
             { value: "current", label: t("shift.currentTab") },
-            { value: "handovers", label: t("shift.handoversTab") },
-            { value: "history", label: t("shift.historyTab") },
+            ...(isOwner
+              ? [
+                  { value: "handovers" as const, label: t("shift.handoversTab") },
+                  { value: "history" as const, label: t("shift.historyTab") },
+                ]
+              : []),
+            ...(canManageSchedules
+              ? [
+                  { value: "schedules" as const, label: t("shift.schedulesTab") },
+                  {
+                    value: "attendance" as const,
+                    label: t("shift.attendanceTab"),
+                  },
+                ]
+              : []),
           ]}
         />
       )}
@@ -529,6 +562,12 @@ export default function ShiftsView({
         </div>
       )}
 
+      {tab === "schedules" && canManageSchedules && <ShiftSchedulesPanel />}
+
+      {tab === "attendance" && canManageSchedules && (
+        <ShiftAttendancePanel isOwner={isOwner} />
+      )}
+
       {/* Owner Shift Detail Modal */}
       <Modal
         open={!!detail}
@@ -539,7 +578,7 @@ export default function ShiftsView({
         {detail && (
           <div className="space-y-4 text-sm">
             {detail.handover && (
-              <div className="grid grid-cols-3 gap-3 rounded-xl border border-border bg-muted/30 p-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-muted/30 p-3 text-xs sm:grid-cols-3">
                 <div>
                   <div className="text-muted-foreground">
                     {t("shift.expectedCash")}

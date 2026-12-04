@@ -103,7 +103,7 @@ export default function DataTable<T>({
   const [field, dir] = (sort ?? "").split(":");
 
   return (
-    <div className="rounded-2xl border border-border bg-card shadow-sm">
+    <div className="min-w-0 rounded-2xl border border-border bg-card shadow-sm">
       {(toolbar || hideableCols.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3">
           <div className="flex flex-1 flex-wrap items-center gap-2">

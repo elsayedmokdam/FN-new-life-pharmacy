@@ -18,7 +18,7 @@ export interface ReportPayload {
   timezone: string;
   period: { period: string; from?: string; to?: string };
   generatedAt: string;
-  summary: Record<string, number | undefined>;
+  summary: Record<string, any>;
   rows: Array<Record<string, any>>;
   totalRows: number;
 }

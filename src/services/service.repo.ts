@@ -10,9 +10,11 @@ import { CustomersRepo } from "./customers/customers.repo";
 import { PurchasesRepo } from "./purchases/purchases.repo";
 import { InventoryRepo } from "./inventory/inventory.repo";
 import { SalesRepo } from "./sales/sales.repo";
+import { DeliveryRepo } from "./delivery/delivery.repo";
 import { ShiftsRepo } from "./shifts/shifts.repo";
 import { DailyClosingRepo } from "./dailyClosing/dailyClosing.repo";
 import { ExpensesRepo } from "./expenses/expenses.repo";
+import { PayrollRepo } from "./payroll/payroll.repo";
 import { DashboardRepo } from "./dashboard/dashboard.repo";
 import { ReportsRepo } from "./reports/reports.repo";
 import { NotificationsRepo } from "./notifications/notifications.repo";
@@ -33,9 +35,11 @@ export const $SERVICE_REPOSITORY = {
   Purchases: PurchasesRepo,
   Inventory: InventoryRepo,
   Sales: SalesRepo,
+  Delivery: DeliveryRepo,
   Shifts: ShiftsRepo,
   DailyClosing: DailyClosingRepo,
   Expenses: ExpensesRepo,
+  Payroll: PayrollRepo,
   Dashboard: DashboardRepo,
   Reports: ReportsRepo,
   Notifications: NotificationsRepo,

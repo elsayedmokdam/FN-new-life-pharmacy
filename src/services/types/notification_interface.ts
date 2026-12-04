@@ -9,10 +9,19 @@ export interface NotificationItem {
   isRead: boolean;
   status?: "active" | "resolved";
   resolvedAt?: string | null;
+  actionUrl?: string | null;
   metadata?: {
     currentStock?: number;
     threshold?: number;
     suggestedReorderQty?: number;
+    planName?: string;
+    expirationDate?: string;
+    remainingDays?: number;
+    intervalDays?: number;
+    delayMinutes?: number;
+    employeeName?: string;
+    invoiceNumber?: string;
+    amountMinor?: number;
   } | null;
   createdAt: string;
 }

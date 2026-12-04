@@ -131,6 +131,10 @@ export default function SettingsView({
       timezone: values.timezone.trim(),
       receiptHeader: values.receiptHeader?.trim() || undefined,
       receiptFooter: values.receiptFooter?.trim() || undefined,
+      ...(values.shiftLateGraceMinutes !== undefined &&
+      values.shiftLateGraceMinutes !== ""
+        ? { shiftLateGraceMinutes: Number(values.shiftLateGraceMinutes) }
+        : {}),
     });
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.savedSuccess"));
@@ -151,6 +155,10 @@ export default function SettingsView({
       defaultMinStockThreshold: Number(values.defaultMinStockThreshold),
       slowStockDays: Number(values.slowStockDays),
       ...(parsedDays.length ? { expiryAlertDays: parsedDays } : {}),
+      ...(values.posNearExpiryAlertDays !== undefined &&
+      values.posNearExpiryAlertDays !== ""
+        ? { posNearExpiryAlertDays: Number(values.posNearExpiryAlertDays) }
+        : {}),
       ...(maxDiscBps !== undefined && maxDiscBps !== null
         ? { defaultMaxDiscountBps: maxDiscBps }
         : {}),
@@ -249,7 +257,7 @@ export default function SettingsView({
         <div className="grid max-w-3xl grid-cols-1 gap-6 md:grid-cols-2">
           <div className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
             <h3 className="text-base font-bold">{t("settings.appearance")}</h3>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-3">
               {(
                 [
                   ["light", FiSun, t("theme.light")],
@@ -309,6 +317,9 @@ export default function SettingsView({
               handoverDiscrepancyAlerts:
                 whatsapp.handoverDiscrepancyAlerts ?? true,
               subscriptionAlerts: whatsapp.subscriptionAlerts ?? true,
+              shiftLateAlerts: whatsapp.shiftLateAlerts ?? true,
+              deliveryAlerts: whatsapp.deliveryAlerts ?? true,
+              payrollApprovalAlerts: whatsapp.payrollApprovalAlerts ?? true,
               whatsappEnabled: Boolean(whatsapp.whatsappEnabled),
               whatsappPhone: whatsapp.whatsappPhone ?? "",
               whatsappFrequency: whatsapp.whatsappFrequency ?? "weekly",
@@ -392,6 +403,21 @@ export default function SettingsView({
                 type: "checkbox",
                 props: { label: t("settings.subscriptionAlerts") },
               },
+              {
+                name: "shiftLateAlerts",
+                type: "checkbox",
+                props: { label: t("settings.shiftLateAlerts") },
+              },
+              {
+                name: "deliveryAlerts",
+                type: "checkbox",
+                props: { label: t("settings.deliveryAlerts") },
+              },
+              {
+                name: "payrollApprovalAlerts",
+                type: "checkbox",
+                props: { label: t("settings.payrollApprovalAlerts") },
+              },
             ]}
           />
 
@@ -439,6 +465,7 @@ export default function SettingsView({
               timezone: business.timezone ?? "Africa/Cairo",
               receiptHeader: business.receiptHeader ?? "",
               receiptFooter: business.receiptFooter ?? "",
+              shiftLateGraceMinutes: String(business.shiftLateGraceMinutes ?? 15),
             }}
             components={COMPONENTS}
             buttonText={t("app.save")}
@@ -475,6 +502,12 @@ export default function SettingsView({
                 props: { dir: "ltr" },
               },
               {
+                name: "shiftLateGraceMinutes",
+                type: "input",
+                label: t("settings.shiftLateGraceMinutes"),
+                props: { type: "number", dir: "ltr", min: 0, max: 120 },
+              },
+              {
                 name: "receiptHeader",
                 type: "textarea",
                 label: t("branch.receiptHeader"),
@@ -503,6 +536,9 @@ export default function SettingsView({
               expiryAlertDaysText: (
                 inventory.expiryAlertDays ?? [30, 60, 90]
               ).join(", "),
+              posNearExpiryAlertDays: String(
+                inventory.posNearExpiryAlertDays ?? 90,
+              ),
               defaultMaxDiscountPct: formatRate(
                 inventory.defaultMaxDiscountBps ?? 1000,
               ),
@@ -530,6 +566,12 @@ export default function SettingsView({
                 type: "input",
                 label: t("settings.expiryAlertDays"),
                 props: { dir: "ltr" },
+              },
+              {
+                name: "posNearExpiryAlertDays",
+                type: "input",
+                label: t("settings.posNearExpiryAlertDays"),
+                props: { type: "number", dir: "ltr", min: 1, max: 365 },
               },
               {
                 name: "defaultMaxDiscountPct",

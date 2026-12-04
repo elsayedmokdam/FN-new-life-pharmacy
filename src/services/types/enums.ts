@@ -97,7 +97,40 @@ export type StockAdjustmentType =
   | "expired"
   | "missing"
   | "physical_correction";
-export type SaleStatus = "completed" | "partially_returned" | "fully_returned";
+export type SaleInvoiceType = "immediate" | "delivery";
+export type DeliveryStatus =
+  | "preparing"
+  | "out_for_delivery"
+  | "delivered_awaiting_collection"
+  | "returned_awaiting_reconciliation"
+  | "completed"
+  | "cancelled"
+  | "failed";
+export type DeliveryPersonType =
+  | "internal_employee"
+  | "external_individual"
+  | "external_company";
+export type SaleStatus =
+  | "completed"
+  | "partially_returned"
+  | "fully_returned"
+  | "pending_delivery"
+  | "cancelled";
+export type AttendanceStatus =
+  | "not_started"
+  | "on_time"
+  | "late"
+  | "missed"
+  | "excused";
+export type SalaryFrequency = "monthly" | "weekly" | "daily";
+export type EmployeeAdjustmentType = "bonus" | "deduction";
+export type DeductionTreatment = "salary_offset" | "cash_recovery";
+export type EmployeeAdjustmentStatus =
+  | "pending_approval"
+  | "approved"
+  | "rejected"
+  | "paid"
+  | "reversed";
 export type ReturnCondition =
   | "sellable"
   | "damaged"
@@ -125,6 +158,9 @@ export type ReportKind =
   | "handovers"
   | "returns"
   | "branch_comparison"
-  | "staff_performance";
+  | "staff_performance"
+  | "delivery_performance"
+  | "supplier_ledger"
+  | "attendance";
 export type ThemeMode = "light" | "dark" | "system";
 export type LocaleCode = "ar" | "en";

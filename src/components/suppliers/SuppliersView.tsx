@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { FiEdit2, FiPlus, FiPower } from "react-icons/fi";
+import { FiEdit2, FiFileText, FiPlus, FiPower } from "react-icons/fi";
+import SupplierLedgerModal from "./SupplierLedgerModal";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
 import SearchInput from "@/components/shared/search-input/SearchInput";
@@ -38,6 +39,7 @@ export default function SuppliersView({
   const [pending, startTransition] = useTransition();
   const first = useRef(true);
   const [modal, setModal] = useState<"create" | Supplier | null>(null);
+  const [ledgerTarget, setLedgerTarget] = useState<Supplier | null>(null);
 
   const schema = useMemo(
     () => $SCHEMAS_REPOSITORY.Pharmacy.supplierSchema(t),
@@ -137,6 +139,14 @@ export default function SuppliersView({
       align: "end",
       cell: (s) => (
         <div className="flex justify-end gap-1.5">
+          <AppButton
+            size="sm"
+            variant="outline"
+            onClick={() => setLedgerTarget(s)}
+          >
+            <FiFileText className="size-3.5 text-main-color" />
+            {t("supplierLedger.openLedger")}
+          </AppButton>
           <AppButton size="sm" variant="outline" onClick={() => setModal(s)}>
             <FiEdit2 className="size-3.5" />
           </AppButton>
@@ -242,6 +252,11 @@ export default function SuppliersView({
           />
         )}
       </Modal>
+
+      <SupplierLedgerModal
+        supplier={ledgerTarget}
+        onClose={() => setLedgerTarget(null)}
+      />
     </div>
   );
 }

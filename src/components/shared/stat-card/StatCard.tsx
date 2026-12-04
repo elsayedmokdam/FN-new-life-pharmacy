@@ -23,12 +23,14 @@ export default function StatCard({
   return (
     <div
       className={cn(
-        "rounded-2xl border border-border bg-card p-4 shadow-sm",
+        "min-w-0 rounded-2xl border border-border bg-card p-4 shadow-sm",
         className,
       )}
     >
       <div className="flex items-start justify-between gap-3">
-        <p className="text-sm font-medium text-muted-foreground">{title}</p>
+        <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">
+          {title}
+        </p>
         {icon && (
           <span
             className={cn(
@@ -40,7 +42,7 @@ export default function StatCard({
           </span>
         )}
       </div>
-      <div className="mt-2 text-2xl font-bold text-foreground">
+      <div className="mt-2 min-w-0 break-words text-xl font-bold text-foreground sm:text-2xl">
         {children ?? value}
       </div>
       {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}

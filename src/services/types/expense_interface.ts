@@ -5,6 +5,7 @@ export interface ExpenseCategory {
   _id: string;
   name: string;
   nameAr?: string;
+  code?: string | null;
   status: UserStatus;
   isDefault?: boolean;
 }
@@ -12,12 +13,15 @@ export interface ExpenseCategory {
 export interface Expense {
   _id: string;
   branchId?: { _id: string; name: string } | null;
-  categoryId?: { _id: string; name: string; nameAr?: string } | null;
+  categoryId?: { _id: string; name: string; nameAr?: string; code?: string | null } | null;
   amountMinor: number;
   expenseDate: string;
   paidFromDrawer: boolean;
   paymentMethod: PaymentMethod;
   description: string;
+  otherDescription?: string;
+  expenseGroup?: "operating" | "employee_compensation" | "other";
+  sourceType?: "manual" | "employee_bonus" | "employee_salary";
   receiptFileId?:
     | string
     | { _id: string; originalName?: string; mimeType?: string }
@@ -47,4 +51,5 @@ export interface UpdateExpensePayload {
   amountMinor?: number;
   expenseDate?: string;
   description?: string;
+  otherDescription?: string;
 }

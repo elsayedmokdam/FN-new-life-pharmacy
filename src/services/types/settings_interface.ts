@@ -11,12 +11,14 @@ export interface BusinessSettings {
   defaultTheme?: ThemeMode;
   receiptHeader?: string;
   receiptFooter?: string;
+  shiftLateGraceMinutes?: number;
 }
 
 export interface InventorySettings {
   defaultMinStockThreshold: number;
   slowStockDays: number;
   expiryAlertDays?: number[];
+  posNearExpiryAlertDays?: number;
   costPolicy?: string;
   defaultMaxDiscountBps?: number;
   allowAnonymousReturns?: boolean;
@@ -40,6 +42,9 @@ export interface WhatsappSettings {
   deadStockAlerts?: boolean;
   handoverDiscrepancyAlerts?: boolean;
   subscriptionAlerts?: boolean;
+  shiftLateAlerts?: boolean;
+  deliveryAlerts?: boolean;
+  payrollApprovalAlerts?: boolean;
   whatsappEnabled: boolean;
   whatsappPhone?: string;
   whatsappFrequency: WhatsappFrequency;

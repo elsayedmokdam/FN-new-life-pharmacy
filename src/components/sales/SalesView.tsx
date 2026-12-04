@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   FiCheckCircle,
   FiDownload,
@@ -10,6 +11,7 @@ import {
   FiShield,
   FiX,
 } from "react-icons/fi";
+import PendingDeliveriesPanel from "./PendingDeliveriesPanel";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import BarcodeInput from "@/components/shared/barcode-scanner/BarcodeInput";
 import CameraScannerDialog from "@/components/shared/barcode-scanner/CameraScannerDialog";
@@ -72,9 +74,22 @@ export default function SalesView({
 
   useScrollRestoration("sales");
 
+  const searchParams = useSearchParams();
   const [tab, setTab] = usePreservedState<
-    "invoices" | "returns" | "inspections"
+    "invoices" | "deliveries" | "returns" | "inspections"
   >("sales:tab", "invoices");
+
+  useEffect(() => {
+    const requested = searchParams?.get("tab");
+    if (
+      requested === "deliveries" ||
+      requested === "invoices" ||
+      requested === "returns" ||
+      requested === "inspections"
+    ) {
+      setTab(requested);
+    }
+  }, [searchParams, setTab]);
   const [page, setPage] = usePreservedState("sales:page", 1);
   const [retPage, setRetPage] = usePreservedState("sales:retPage", 1);
   const [search, setSearch] = usePreservedState("sales:search", "");
@@ -734,6 +749,7 @@ export default function SalesView({
           onChange={setTab}
           options={[
             { value: "invoices", label: t("sales.invoicesTab") },
+            { value: "deliveries", label: t("delivery.pendingTab") },
             { value: "returns", label: t("sales.returnsTab") },
             ...(canReturn
               ? [{ value: "inspections" as const, label: t("return.inspectionsTab") }]
@@ -807,6 +823,8 @@ export default function SalesView({
           />
           <TablePagination meta={sales.meta} onPage={setPage} />
         </div>
+      ) : tab === "deliveries" ? (
+        <PendingDeliveriesPanel onOpenDetail={openDetail} />
       ) : tab === "returns" ? (
         <div className="space-y-4">
           <CachedDataNotice

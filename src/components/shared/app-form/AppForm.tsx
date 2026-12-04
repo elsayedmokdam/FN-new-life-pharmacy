@@ -9,6 +9,7 @@ import { FaArrowRight } from "react-icons/fa6";
 import { FieldLabel, FieldError } from "@/components/ui/field";
 import { AppFormProps } from "./app_form.interface";
 import AppButton from "../app-button/AppButton";
+import { cn } from "@/lib/utils";
 
 export interface AppFormRef {
   submit: (cb: (data: any) => void) => void;
@@ -76,7 +77,7 @@ const AppForm = forwardRef<AppFormRef, AppFormProps>(
     return (
       <form onSubmit={handleSubmit(onSubmit)} className={formClassName}>
         {/* Fields */}
-        <div className={layoutClassName}>
+        <div className={cn("min-w-0", layoutClassName)}>
           {visibleFields.map((fieldItem) => {
             const Component = components?.[fieldItem.type];
 
@@ -97,7 +98,7 @@ const AppForm = forwardRef<AppFormRef, AppFormProps>(
                 render={({ field, fieldState }) => (
                   <div
                     data-invalid={fieldState.invalid}
-                    className={fieldItem.wrapperClassName}
+                    className={cn("min-w-0", fieldItem.wrapperClassName)}
                   >
                     {fieldItem.label && (
                       <FieldLabel>{fieldItem.label}</FieldLabel>

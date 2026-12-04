@@ -1,4 +1,5 @@
 import type {
+  AttendanceStatus,
   CashMovementType,
   DiscrepancyStatus,
   PaymentMethod,
@@ -86,4 +87,58 @@ export interface HandoverShiftPayload {
   actualCashMinor: number;
   notes?: string;
   idempotencyKey?: string;
+}
+
+export interface ShiftSchedule {
+  _id: string;
+  branchId: { _id: string; name: string } | string;
+  name: string;
+  daysOfWeek: number[];
+  startTime: string;
+  endTime: string;
+  isOvernight: boolean;
+  assignedEmployeeIds: Array<
+    { _id: string; fullName: string; email?: string; phone?: string } | string
+  >;
+  graceMinutesOverride?: number | null;
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
+  allowOverlapOverride?: boolean;
+  isActive: boolean;
+  notes?: string | null;
+  createdAt?: string;
+}
+
+export interface CreateShiftSchedulePayload {
+  branchId: string;
+  name: string;
+  daysOfWeek: number[];
+  startTime: string;
+  endTime: string;
+  assignedEmployeeIds: string[];
+  graceMinutesOverride?: number | null;
+  effectiveFrom?: string;
+  effectiveTo?: string;
+  allowOverlapOverride?: boolean;
+  isActive?: boolean;
+  notes?: string;
+}
+
+export type UpdateShiftSchedulePayload = Partial<CreateShiftSchedulePayload>;
+
+export interface ShiftAttendanceRecord {
+  _id: string;
+  branchId: { _id: string; name: string } | string;
+  scheduleId: string;
+  employeeId: { _id: string; fullName: string; email?: string; phone?: string } | string;
+  businessDate: string;
+  scheduleNameSnapshot?: string;
+  scheduledStartAt: string;
+  scheduledEndAt: string;
+  graceMinutes: number;
+  status: AttendanceStatus;
+  linkedShiftId?: { _id: string; openedAt: string; closedAt?: string; status: string } | string | null;
+  actualOpenedAt?: string | null;
+  delayMinutes: number;
+  excusedReason?: string | null;
 }

@@ -17,14 +17,22 @@ export function AppSelectOptions({
   options,
   value,
   onChange,
+  onValueSelect,
 }: AppSelectOptionsProps & {
   value?: string;
   onChange?: (value: string) => void;
+  onValueSelect?: (value: string) => void;
 }) {
   const placeholderOption = options.find((item) => item.value === "");
 
   return (
-    <Select value={value || undefined} onValueChange={onChange}>
+    <Select
+      value={value || undefined}
+      onValueChange={(v) => {
+        onChange?.(v);
+        onValueSelect?.(v);
+      }}
+    >
       <SelectTrigger className="w-full rounded-xl bg-card border-input py-6">
         <SelectValue placeholder={placeholder ?? placeholderOption?.label} />
       </SelectTrigger>

@@ -12,13 +12,13 @@ export default function SegmentedTabs<T extends string>({
   options,
 }: SegmentedTabsProps<T>) {
   return (
-    <div className="inline-flex rounded-xl bg-muted p-1">
+    <div className="flex w-full max-w-full touch-pan-x gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-muted p-1 [scrollbar-width:thin] sm:w-fit">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           onClick={() => onChange(option.value)}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition cursor-pointer ${
+          className={`flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition sm:px-4 ${
             value === option.value
               ? "bg-card text-main-color shadow-sm"
               : "text-muted-foreground hover:text-foreground"

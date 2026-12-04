@@ -25,7 +25,7 @@ export default function Loading() {
       </div>
 
       {/* KPI / summary row skeleton */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
           <div
             key={i}
@@ -45,10 +45,7 @@ export default function Loading() {
         </div>
         <div className="space-y-2.5 pt-2">
           {[0, 1, 2, 3, 4].map((row) => (
-            <div
-              key={row}
-              className="h-11 w-full rounded-xl bg-muted/60"
-            />
+            <div key={row} className="h-11 w-full rounded-xl bg-muted/60" />
           ))}
         </div>
       </div>

@@ -37,14 +37,16 @@ export default function Modal({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-border bg-card p-5 shadow-2xl sm:rounded-2xl",
+          "max-h-[92dvh] w-full min-w-0 overflow-y-auto rounded-t-2xl border border-border bg-card p-4 shadow-2xl sm:rounded-2xl sm:p-5",
           size === "sm" && "sm:max-w-md",
           size === "md" && "sm:max-w-xl",
           size === "lg" && "sm:max-w-3xl",
         )}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-bold text-foreground">{title}</h2>
+          <h2 className="min-w-0 break-words text-lg font-bold text-foreground">
+            {title}
+          </h2>
           <button
             type="button"
             onClick={onClose}

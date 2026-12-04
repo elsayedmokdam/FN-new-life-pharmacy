@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import {
+  FiAlertTriangle,
   FiCalendar,
   FiCheckCircle,
+  FiColumns,
   FiDownload,
   FiEye,
   FiFileText,
   FiImage,
+  FiLayers,
   FiMapPin,
   FiMinus,
   FiPlus,
@@ -29,7 +32,10 @@ import { playScanBeep } from "@/components/shared/barcode-scanner/utils/sound";
 import PosImageIdentifyModal from "./PosImageIdentifyModal";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
-import { usePreservedState, useScrollRestoration } from "@/hooks/usePreservedState";
+import {
+  usePreservedState,
+  useScrollRestoration,
+} from "@/hooks/usePreservedState";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
@@ -43,6 +49,7 @@ import {
   getCustomersAction,
 } from "@/services/actions/customers.action";
 import { lookupMedicinesAction } from "@/services/actions/medicines.action";
+import { listAssignableDeliveryPersonnelAction } from "@/services/actions/delivery.action";
 import {
   createSaleAction,
   posScanBarcodeAction,
@@ -52,9 +59,16 @@ import { notify } from "@/services/utils/helpers/alerts";
 import { isConnectivityError } from "@/services/utils/httpError";
 import { safeAction } from "@/services/utils/safeAction";
 import type { Customer } from "@/services/types/customer_interface";
-import type { CustomerType, PaymentMethod, SaleUnit } from "@/services/types/enums";
+import type { DeliveryPerson } from "@/services/types/delivery_interface";
+import type {
+  CustomerType,
+  PaymentMethod,
+  SaleInvoiceType,
+  SaleUnit,
+} from "@/services/types/enums";
 import type {
   FefoAllocationPreview,
+  FefoBatchSummary,
   LookupMedicine,
   ParsedBarcodeInfo,
   ScanBarcodeResult,
@@ -65,6 +79,8 @@ import type {
   SaleInvoice,
 } from "@/services/types/sale_interface";
 import type { ActiveShift } from "@/services/types/shift_interface";
+
+type PosLayoutMode = "split" | "stacked";
 
 interface PaymentDraftRow {
   paymentMethod: PaymentMethod;
@@ -102,6 +118,9 @@ interface CartLine {
   packageUnit: string;
   conversionFactor: number;
   fefoPreview?: FefoAllocationPreview[];
+  isNearExpiry?: boolean;
+  nearestEligibleBatch?: FefoBatchSummary | null;
+  eligibleBatches?: FefoBatchSummary[];
 }
 
 export default function PosView({
@@ -124,6 +143,12 @@ export default function PosView({
     isOwner || Boolean(profile?.permissions?.canApplyDiscounts);
 
   useScrollRestoration("pos");
+
+  const [layoutMode, setLayoutMode] = usePreservedState<PosLayoutMode>(
+    "pos:layoutMode",
+    "split",
+  );
+  const isStacked = layoutMode === "stacked";
 
   const [shift, setShift] = useState<ActiveShift | null>(initialShift);
   const [search, setSearch] = useState("");
@@ -172,7 +197,9 @@ export default function PosView({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [imageIdentifyOpen, setImageIdentifyOpen] = useState(false);
   const [lastGs1, setLastGs1] = useState<ParsedBarcodeInfo | null>(null);
-  const [unknownScan, setUnknownScan] = useState<ScanBarcodeResult | null>(null);
+  const [unknownScan, setUnknownScan] = useState<ScanBarcodeResult | null>(
+    null,
+  );
 
   // Customer linking state (Sales Invoice -> Customer)
   const [selectedCustomer, setSelectedCustomer] =
@@ -187,6 +214,37 @@ export default function PosView({
   const [savingCust, setSavingCust] = useState(false);
   const [receiptDetailOpen, setReceiptDetailOpen] = useState(false);
   const [invoiceNow] = useState(() => new Date().toISOString());
+
+  // Delivery sales state
+  const [invoiceType, setInvoiceType] = usePreservedState<SaleInvoiceType>(
+    "pos:invoiceType",
+    "immediate",
+  );
+  const [deliveryAssigneeId, setDeliveryAssigneeId] = usePreservedState(
+    "pos:deliveryAssigneeId",
+    "",
+  );
+  const [deliveryAddress, setDeliveryAddress] = usePreservedState(
+    "pos:deliveryAddress",
+    "",
+  );
+  const [deliveryPhone, setDeliveryPhone] = usePreservedState(
+    "pos:deliveryPhone",
+    "",
+  );
+  const [deliveryFeeMajor, setDeliveryFeeMajor] = usePreservedState(
+    "pos:deliveryFeeMajor",
+    "",
+  );
+  const [deliveryNotes, setDeliveryNotes] = usePreservedState(
+    "pos:deliveryNotes",
+    "",
+  );
+  const [assignablePersonnel, setAssignablePersonnel] = useState<
+    DeliveryPerson[]
+  >([]);
+  const canCreateDelivery =
+    isOwner || profile?.permissions?.canManageDeliveryInvoices !== false;
 
   const activeBranchName =
     shift?.branch?.name ||
@@ -237,6 +295,32 @@ export default function PosView({
     return () => clearTimeout(timer);
   }, [customerSearch, selectedCustomer]);
 
+  useEffect(() => {
+    if (invoiceType !== "delivery" || !activeBranchId) return;
+    listAssignableDeliveryPersonnelAction({ branchId: activeBranchId }).then(
+      (res) => {
+        if (res.ok) setAssignablePersonnel(res.data.data ?? []);
+      },
+    );
+  }, [invoiceType, activeBranchId]);
+
+  useEffect(() => {
+    if (invoiceType !== "delivery" || !selectedCustomer) return;
+    if (!deliveryAddress && selectedCustomer.address) {
+      setDeliveryAddress(selectedCustomer.address);
+    }
+    if (!deliveryPhone && selectedCustomer.phone) {
+      setDeliveryPhone(selectedCustomer.phone);
+    }
+  }, [
+    invoiceType,
+    selectedCustomer,
+    deliveryAddress,
+    deliveryPhone,
+    setDeliveryAddress,
+    setDeliveryPhone,
+  ]);
+
   const handleQuickCreateCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCustPhone.trim()) return;
@@ -268,7 +352,8 @@ export default function PosView({
     const available = med.availableQuantity ?? 0;
     const isStrip = Boolean(med.isStripBased);
     const stripsPerPack = isStrip ? Math.max(2, med.stripsPerPack ?? 2) : 1;
-    const packPrice = med.sellingPriceMinor ?? med.defaultSellingPriceMinor ?? 0;
+    const packPrice =
+      med.sellingPriceMinor ?? med.defaultSellingPriceMinor ?? 0;
     const stripPrice =
       med.stripSellingPriceMinor ??
       computeStripPriceMinor(
@@ -303,6 +388,22 @@ export default function PosView({
       notify.error(t("pos.maxStockReached"));
     } else {
       const activePrice = defaultUnit === "strip" ? stripPrice : packPrice;
+      const nearestBatch =
+        med.nearestEligibleBatch ?? med.eligibleBatches?.[0] ?? null;
+      const lookupFefo: FefoAllocationPreview[] | undefined = nearestBatch
+        ? [
+            {
+              batchId: nearestBatch._id,
+              batchNumber: nearestBatch.batchNumber,
+              expiryDate: nearestBatch.expiryDate,
+              quantity: Math.min(stepBase, nearestBatch.remainingQuantity),
+              remainingAfter: Math.max(
+                0,
+                nearestBatch.remainingQuantity - stepBase,
+              ),
+            },
+          ]
+        : undefined;
       const next: CartLine[] = [
         ...prev,
         {
@@ -323,6 +424,10 @@ export default function PosView({
           packageUnit:
             defaultUnit === "strip" ? "strip" : med.unitOfMeasurement || "box",
           conversionFactor: stepBase,
+          fefoPreview: lookupFefo,
+          isNearExpiry: Boolean(med.isNearExpiry),
+          nearestEligibleBatch: nearestBatch,
+          eligibleBatches: med.eligibleBatches ?? [],
         },
       ];
       cartRef.current = next;
@@ -496,6 +601,10 @@ export default function PosView({
             packageUnit: unit,
             conversionFactor: step,
             fefoPreview: scan.fefoPreview,
+            isNearExpiry: Boolean(scan.isNearExpiry),
+            nearestEligibleBatch:
+              scan.nearestEligibleBatch ?? scan.eligibleBatches?.[0] ?? null,
+            eligibleBatches: scan.eligibleBatches ?? [],
           },
         ];
         cartRef.current = next;
@@ -528,7 +637,6 @@ export default function PosView({
         const payload = res.data.data;
 
         if (!payload.exists) {
-          // If user typed a medicine name and pressed Enter with a single live search hit
           if (results.length === 1) {
             addManualLookupToCart(results[0]);
             return;
@@ -618,9 +726,7 @@ export default function PosView({
     const next = prev.map((line) => {
       if (line.medicineId !== medicineId) return line;
       const factor =
-        line.isStripBased && line.saleUnit === "pack"
-          ? line.stripsPerPack
-          : 1;
+        line.isStripBased && line.saleUnit === "pack" ? line.stripsPerPack : 1;
       const maxSaleQty = Math.max(
         1,
         Math.floor(line.availableQuantity / factor),
@@ -659,6 +765,12 @@ export default function PosView({
       { paymentMethod: "cash", amountMajor: "", referenceNumber: "" },
     ]);
     setNotes("");
+    setInvoiceType("immediate");
+    setDeliveryAssigneeId("");
+    setDeliveryAddress("");
+    setDeliveryPhone("");
+    setDeliveryFeeMajor("");
+    setDeliveryNotes("");
     setLastGs1(null);
     setSearch("");
     setResults([]);
@@ -690,7 +802,6 @@ export default function PosView({
           conversionFactor: line.stripsPerPack,
         };
       }
-      // Switch to strip
       const nextSaleQty = Math.min(
         Math.max(1, line.saleQuantity),
         line.availableQuantity,
@@ -723,10 +834,14 @@ export default function PosView({
   );
   const totalLineDiscountsMinor = cart.reduce(
     (acc, line) =>
-      acc + (canDiscount ? Math.max(0, parseMinor(line.discountMajor) ?? 0) : 0),
+      acc +
+      (canDiscount ? Math.max(0, parseMinor(line.discountMajor) ?? 0) : 0),
     0,
   );
-  const subtotalMinor = Math.max(0, grossSubtotalMinor - totalLineDiscountsMinor);
+  const subtotalMinor = Math.max(
+    0,
+    grossSubtotalMinor - totalLineDiscountsMinor,
+  );
   const invDiscValue = canDiscount
     ? invoiceDiscountType === "percent"
       ? Math.max(0, Math.min(10000, parseRateBps(invoiceDiscountMajor) ?? 0))
@@ -738,7 +853,14 @@ export default function PosView({
       : invDiscValue
     : 0;
   const totalDiscountMinor = totalLineDiscountsMinor + invDiscMinor;
-  const totalDueMinor = Math.max(0, subtotalMinor - invDiscMinor);
+  const isDelivery = invoiceType === "delivery";
+  const deliveryFeeMinor = isDelivery
+    ? Math.max(0, parseMinor(deliveryFeeMajor) ?? 0)
+    : 0;
+  const totalDueMinor = Math.max(
+    0,
+    subtotalMinor - invDiscMinor + deliveryFeeMinor,
+  );
 
   const customerBalanceMinor = selectedCustomer?.balanceMinor ?? 0;
   const availableCreditMinor = Math.max(0, customerBalanceMinor);
@@ -772,7 +894,9 @@ export default function PosView({
     !transferOverpaymentToCredit &&
     excessMinor > cashTenderedMinor;
   const changeMinor =
-    excessMinor > 0 && !transferOverpaymentToCredit && !nonCashOverpaymentInvalid
+    excessMinor > 0 &&
+    !transferOverpaymentToCredit &&
+    !nonCashOverpaymentInvalid
       ? excessMinor
       : 0;
 
@@ -784,10 +908,11 @@ export default function PosView({
     totalDiscountMinor > 0 &&
     (!canDiscount || totalDiscountMinor > staffMaxAllowedMinor);
 
-  const paymentSettledValid =
-    !nonCashOverpaymentInvalid &&
-    (diffMinor >= 0 || (allowPartialPayment && Boolean(selectedCustomer))) &&
-    !(transferOverpaymentToCredit && !selectedCustomer);
+  const paymentSettledValid = isDelivery
+    ? Boolean(deliveryAssigneeId) && !nonCashOverpaymentInvalid
+    : !nonCashOverpaymentInvalid &&
+      (diffMinor >= 0 || (allowPartialPayment && Boolean(selectedCustomer))) &&
+      !(transferOverpaymentToCredit && !selectedCustomer);
 
   const canCheckout =
     Boolean(shift) &&
@@ -797,88 +922,112 @@ export default function PosView({
 
   const executeSale = (approver?: { email: string; password: string }) => {
     if (!canCheckout || saleTxGuard.isUnconfirmed) return;
-    void singleFlight.run("execute-sale", () =>
-      new Promise<void>((resolve) => {
-        startSubmit(async () => {
-          try {
-            const idempotencyKey = draftIdempotencyKeyRef.current;
+    void singleFlight.run(
+      "execute-sale",
+      () =>
+        new Promise<void>((resolve) => {
+          startSubmit(async () => {
+            try {
+              const idempotencyKey = draftIdempotencyKeyRef.current;
 
-            const res = await safeAction(() =>
-              createSaleAction({
-                branchId: activeBranchId,
-                customerId: selectedCustomer?._id,
-                payments: parsedPayments,
-                applyCustomerCredit: Boolean(
-                  selectedCustomer && applyCustomerCredit,
-                ),
-                transferOverpaymentToCredit: Boolean(
-                  selectedCustomer &&
+              const res = await safeAction(() =>
+                createSaleAction({
+                  branchId: activeBranchId,
+                  customerId: selectedCustomer?._id,
+                  payments: parsedPayments,
+                  applyCustomerCredit: Boolean(
+                    selectedCustomer && applyCustomerCredit,
+                  ),
+                  transferOverpaymentToCredit: Boolean(
+                    selectedCustomer &&
                     transferOverpaymentToCredit &&
                     excessMinor > 0,
-                ),
-                allowPartialPayment: Boolean(
-                  selectedCustomer && allowPartialPayment && unpaidMinor > 0,
-                ),
-                invoiceDiscountMinor: invDiscMinor,
-                invoiceDiscountType,
-                invoiceDiscountValue: invDiscValue,
-                discountReason: discountReason.trim() || undefined,
-                discountApprover: approver,
-                notes: notes.trim() || undefined,
-                idempotencyKey,
-                items: cart.map((l) => ({
-                  medicineId: l.medicineId,
-                  quantity: l.quantity,
-                  ...(l.isStripBased
-                    ? { saleUnit: l.saleUnit, saleQuantity: l.saleQuantity }
+                  ),
+                  allowPartialPayment: Boolean(
+                    !isDelivery &&
+                    selectedCustomer &&
+                    allowPartialPayment &&
+                    unpaidMinor > 0,
+                  ),
+                  invoiceType,
+                  ...(isDelivery
+                    ? {
+                        deliveryAssigneeId,
+                        deliveryAddress: deliveryAddress.trim() || undefined,
+                        deliveryPhone: deliveryPhone.trim() || undefined,
+                        deliveryFeeMinor,
+                        deliveryNotes: deliveryNotes.trim() || undefined,
+                      }
                     : {}),
-                  discountMinor: canDiscount
-                    ? Math.max(0, parseMinor(l.discountMajor) ?? 0)
-                    : 0,
-                  scannedBarcode: l.scannedBarcode,
-                  packageUnit: l.packageUnit,
-                  conversionFactor: l.conversionFactor,
-                })),
-              }),
-            );
+                  invoiceDiscountMinor: invDiscMinor,
+                  invoiceDiscountType,
+                  invoiceDiscountValue: invDiscValue,
+                  discountReason: discountReason.trim() || undefined,
+                  discountApprover: approver,
+                  notes: notes.trim() || undefined,
+                  idempotencyKey,
+                  items: cart.map((l) => ({
+                    medicineId: l.medicineId,
+                    quantity: l.quantity,
+                    ...(l.isStripBased
+                      ? { saleUnit: l.saleUnit, saleQuantity: l.saleQuantity }
+                      : {}),
+                    discountMinor: canDiscount
+                      ? Math.max(0, parseMinor(l.discountMajor) ?? 0)
+                      : 0,
+                    scannedBarcode: l.scannedBarcode,
+                    packageUnit: l.packageUnit,
+                    conversionFactor: l.conversionFactor,
+                  })),
+                }),
+              );
 
-            if (!res.ok) {
-              if (isConnectivityError(res.error)) {
-                // Keep cart + draftIdempotencyKeyRef intact so user can verify status before resubmitting
-                saleTxGuard.markUnconfirmed(idempotencyKey);
-                return;
+              if (!res.ok) {
+                if (isConnectivityError(res.error)) {
+                  saleTxGuard.markUnconfirmed(idempotencyKey);
+                  return;
+                }
+                return notify.apiError(res.error, { isCriticalMutation: true });
               }
-              return notify.apiError(res.error, { isCriticalMutation: true });
+              saleTxGuard.clearUnconfirmed();
+              setLastReceipt(res.data.data);
+              cartRef.current = [];
+              setCart([]);
+              draftIdempotencyKeyRef.current = makePosIdempotencyKey();
+              setSelectedCustomer(null);
+              setApplyCustomerCredit(false);
+              setTransferOverpaymentToCredit(false);
+              setAllowPartialPayment(false);
+              setCustomerSearch("");
+              setCustomerHits([]);
+              setInvoiceDiscountMajor("");
+              setDiscountReason("");
+              setApproverModalOpen(false);
+              setApproverEmail("");
+              setApproverPassword("");
+              setPaymentRows([
+                { paymentMethod: "cash", amountMajor: "", referenceNumber: "" },
+              ]);
+              setNotes("");
+              setInvoiceType("immediate");
+              setDeliveryAssigneeId("");
+              setDeliveryAddress("");
+              setDeliveryPhone("");
+              setDeliveryFeeMajor("");
+              setDeliveryNotes("");
+              setLastGs1(null);
+              invalidateAfterMutation("sale_created");
+              notify.success(
+                isDelivery
+                  ? t("delivery.saleCreatedSuccess")
+                  : t("pos.saleSuccess"),
+              );
+              scanRef.current?.focus();
+            } finally {
+              resolve();
             }
-            saleTxGuard.clearUnconfirmed();
-            setLastReceipt(res.data.data);
-            cartRef.current = [];
-            setCart([]);
-            draftIdempotencyKeyRef.current = makePosIdempotencyKey();
-            setSelectedCustomer(null);
-            setApplyCustomerCredit(false);
-            setTransferOverpaymentToCredit(false);
-            setAllowPartialPayment(false);
-            setCustomerSearch("");
-            setCustomerHits([]);
-            setInvoiceDiscountMajor("");
-            setDiscountReason("");
-            setApproverModalOpen(false);
-            setApproverEmail("");
-            setApproverPassword("");
-            setPaymentRows([
-              { paymentMethod: "cash", amountMajor: "", referenceNumber: "" },
-            ]);
-            setNotes("");
-            setLastGs1(null);
-            invalidateAfterMutation("sale_created");
-            notify.success(t("pos.saleSuccess"));
-            scanRef.current?.focus();
-          } finally {
-            resolve();
-          }
-        });
-      }),
+          });
+        }),
     );
   };
 
@@ -903,7 +1052,7 @@ export default function PosView({
   };
 
   return (
-    <div className="space-y-4 p-4 lg:p-6">
+    <div className="mx-auto max-w-[1680px] space-y-4 p-4 lg:p-6">
       {/* A. Sales Invoice Header Card */}
       <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -935,6 +1084,40 @@ export default function PosView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Screen Layout Switcher: Option 1 (Split) vs Option 2 (Medicines Top / Invoice Bottom) */}
+            <div
+              role="group"
+              aria-label={t("pos.layoutMode")}
+              className="inline-flex items-center gap-1 rounded-xl border border-border bg-muted/50 p-1"
+            >
+              <button
+                type="button"
+                onClick={() => setLayoutMode("split")}
+                aria-pressed={!isStacked}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                  !isStacked
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FiColumns className="size-3.5" />
+                <span>{t("pos.layoutSplit")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode("stacked")}
+                aria-pressed={isStacked}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                  isStacked
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FiLayers className="size-3.5" />
+                <span>{t("pos.layoutStacked")}</span>
+              </button>
+            </div>
+
             {(cart.length > 0 || selectedCustomer) && (
               <AppButton
                 type="button"
@@ -958,7 +1141,10 @@ export default function PosView({
               <span className="rounded bg-card px-2 py-0.5 font-mono font-bold text-foreground">
                 {lastReceipt.invoiceNumber}
               </span>
-              <Money minor={lastReceipt.totalMinor} className="font-extrabold" />
+              <Money
+                minor={lastReceipt.totalMinor}
+                className="font-extrabold"
+              />
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <AppButton
@@ -1014,9 +1200,22 @@ export default function PosView({
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left: Medicine Search/Scanning + Structured Sales Invoice Items Table */}
-        <div className="space-y-4 lg:col-span-8">
+      {/* Main Container: Option 1 (Split Grid) vs Option 2 (Medicines Top / Invoice Bottom) */}
+      <div
+        className={
+          isStacked
+            ? "flex flex-col space-y-5"
+            : "grid grid-cols-1 items-start gap-5 xl:grid-cols-12 xl:gap-6"
+        }
+      >
+        {/* Top / Left: Medicine Search/Scanning + Structured Sales Invoice Items Table */}
+        <div
+          className={
+            isStacked
+              ? "min-w-0 space-y-4"
+              : "min-w-0 space-y-4 xl:col-span-7 2xl:col-span-8"
+          }
+        >
           {/* B. Medicine Search & Barcode Scanning Bar */}
           <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-sm">
             <div className="flex flex-wrap items-center gap-2">
@@ -1058,22 +1257,30 @@ export default function PosView({
                 onClick={() => setImageIdentifyOpen(true)}
               >
                 <FiImage className="size-4 text-main-color" />
-                <span className="hidden sm:inline">{t("pos.aiImageSearch")}</span>
+                <span className="hidden sm:inline">
+                  {t("pos.aiImageSearch")}
+                </span>
               </AppButton>
             </div>
 
             {lastGs1 && <GS1DataPreview parsed={lastGs1} compact />}
 
             {results.length > 0 && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div
+                className={
+                  isStacked
+                    ? "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
+                    : "grid grid-cols-1 gap-2 sm:grid-cols-2 2xl:grid-cols-3"
+                }
+              >
                 {results.map((med) => (
                   <button
                     key={med._id}
                     type="button"
                     onClick={() => addManualLookupToCart(med)}
-                    className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3 text-start transition hover:border-main-color"
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3 text-start transition hover:border-main-color hover:bg-muted/50"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 space-y-1">
                       <div className="truncate text-sm font-bold">
                         {med.brandName}
                       </div>
@@ -1089,6 +1296,20 @@ export default function PosView({
                           ? ` · ${formatDosageFormLabel(med.dosageForm, t)}`
                           : ""}
                       </div>
+                      {med.isNearExpiry && med.nearestEligibleBatch && (
+                        <div className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                          <FiAlertTriangle className="size-3 shrink-0" />
+                          <span>
+                            {t("pos.nearExpiryBadge", {
+                              date: formatDate(
+                                med.nearestEligibleBatch.expiryDate,
+                                locale,
+                              ),
+                              qty: med.nearestEligibleBatch.remainingQuantity,
+                            })}
+                          </span>
+                        </div>
+                      )}
                     </div>
                     <div className="shrink-0 text-end">
                       <Money
@@ -1133,10 +1354,62 @@ export default function PosView({
               </div>
               {cart.length > 0 && (
                 <div className="text-xs text-muted-foreground">
-                  {t("pos.subtotal")}: <Money minor={grossSubtotalMinor} className="font-bold text-foreground" />
+                  {t("pos.subtotal")}:{" "}
+                  <Money
+                    minor={grossSubtotalMinor}
+                    className="font-bold text-foreground"
+                  />
                 </div>
               )}
             </div>
+
+            {cart.some((l) => l.isNearExpiry && l.nearestEligibleBatch) && (
+              <div
+                role="alert"
+                data-testid="pos-near-expiry-banner"
+                className="mb-3 space-y-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200"
+              >
+                {cart
+                  .filter((l) => l.isNearExpiry && l.nearestEligibleBatch)
+                  .map((l) => (
+                    <div key={l.medicineId} className="space-y-1">
+                      <div className="flex items-start gap-2 font-bold">
+                        <FiAlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <span>
+                          {t("pos.nearExpiryAlert", {
+                            name: l.brandName,
+                            date: formatDate(
+                              l.nearestEligibleBatch!.expiryDate,
+                              locale,
+                            ),
+                            qty: l.nearestEligibleBatch!.remainingQuantity,
+                          })}
+                        </span>
+                      </div>
+                      {l.eligibleBatches && l.eligibleBatches.length > 1 && (
+                        <div className="flex flex-wrap gap-1.5 ps-6 text-[11px] font-normal">
+                          <span className="text-muted-foreground">
+                            {t("pos.altBatches", {
+                              count: l.eligibleBatches.length - 1,
+                            })}
+                            :
+                          </span>
+                          {l.eligibleBatches.slice(1, 4).map((b) => (
+                            <span
+                              key={b._id}
+                              className="rounded border border-border bg-background/80 px-1.5 py-0.5 font-mono text-[10px]"
+                            >
+                              {b.batchNumber} ·{" "}
+                              {formatDate(b.expiryDate, locale)} (
+                              {b.remainingQuantity})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
 
             {cart.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
@@ -1151,7 +1424,13 @@ export default function PosView({
                       <th className="px-2 py-2.5 text-start">
                         {t("pos.medicine")}
                       </th>
-                      <th className="hidden px-2 py-2.5 text-start xl:table-cell">
+                      <th
+                        className={
+                          isStacked
+                            ? "hidden px-2 py-2.5 text-start lg:table-cell"
+                            : "hidden px-2 py-2.5 text-start 2xl:table-cell"
+                        }
+                      >
                         {t("medicine.barcode")}
                       </th>
                       <th className="hidden px-2 py-2.5 text-start md:table-cell">
@@ -1215,26 +1494,34 @@ export default function PosView({
                         <tr key={line.medicineId} className="align-top">
                           <td className="px-2 py-3 font-semibold">
                             <div>{line.brandName}</div>
-                            {line.fefoPreview && line.fefoPreview.length > 0 && (
-                              <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-normal text-muted-foreground">
-                                {line.fefoPreview.map((b) => (
-                                  <span
-                                    key={b.batchId}
-                                    className="rounded border border-border bg-muted/40 px-1 py-0.5 font-mono"
-                                  >
-                                    {b.batchNumber} ·{" "}
-                                    {formatDate(b.expiryDate, locale)}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
+                            {line.fefoPreview &&
+                              line.fefoPreview.length > 0 && (
+                                <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-normal text-muted-foreground">
+                                  {line.fefoPreview.map((b) => (
+                                    <span
+                                      key={b.batchId}
+                                      className="rounded border border-border bg-muted/40 px-1 py-0.5 font-mono"
+                                    >
+                                      {b.batchNumber} ·{" "}
+                                      {formatDate(b.expiryDate, locale)}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             {remainingBase <= 2 && (
                               <div className="mt-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                                 {t("pos.stockWarningLow")}
                               </div>
                             )}
                           </td>
-                          <td className="hidden px-2 py-3 font-mono text-xs text-muted-foreground xl:table-cell" dir="ltr">
+                          <td
+                            className={
+                              isStacked
+                                ? "hidden px-2 py-3 font-mono text-xs text-muted-foreground lg:table-cell"
+                                : "hidden px-2 py-3 font-mono text-xs text-muted-foreground 2xl:table-cell"
+                            }
+                            dir="ltr"
+                          >
                             {line.scannedBarcode || "—"}
                           </td>
                           <td className="hidden px-2 py-3 md:table-cell">
@@ -1255,7 +1542,10 @@ export default function PosView({
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      switchLineSaleUnit(line.medicineId, "pack")
+                                      switchLineSaleUnit(
+                                        line.medicineId,
+                                        "pack",
+                                      )
                                     }
                                     className={`cursor-pointer rounded-md px-2 py-0.5 font-bold transition ${
                                       line.saleUnit === "pack"
@@ -1263,7 +1553,8 @@ export default function PosView({
                                         : "text-muted-foreground hover:text-foreground"
                                     }`}
                                   >
-                                    {t("packaging.packUnit")} (×{line.stripsPerPack})
+                                    {t("packaging.packUnit")} (×
+                                    {line.stripsPerPack})
                                   </button>
                                   <button
                                     type="button"
@@ -1308,7 +1599,8 @@ export default function PosView({
                                   </span>
                                 ) : (
                                   <>
-                                    {t("pos.available")}: {line.availableQuantity}
+                                    {t("pos.available")}:{" "}
+                                    {line.availableQuantity}
                                     {packCount !== null
                                       ? ` · ${packCount} ${line.packageUnit} = ${line.quantity} ${t("scanner.baseUnits")}`
                                       : ""}
@@ -1376,7 +1668,10 @@ export default function PosView({
                                   setCart((prev) =>
                                     prev.map((x) =>
                                       x.medicineId === line.medicineId
-                                        ? { ...x, discountMajor: e.target.value }
+                                        ? {
+                                            ...x,
+                                            discountMajor: e.target.value,
+                                          }
                                         : x,
                                     ),
                                   )
@@ -1413,523 +1708,658 @@ export default function PosView({
           </div>
         </div>
 
-        {/* Right: Invoice Summary & Payment Finalization Panel */}
-        <div className="lg:col-span-4">
-          <div className="sticky top-4 space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+        {/* Bottom / Right: Invoice Summary & Payment Finalization Panel */}
+        <div
+          className={
+            isStacked
+              ? "min-w-0 w-full"
+              : "min-w-0 xl:col-span-5 2xl:col-span-4"
+          }
+        >
+          <div
+            className={
+              isStacked
+                ? "space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm"
+                : "space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm xl:sticky xl:top-4"
+            }
+          >
             <div className="flex items-center justify-between border-b border-border pb-2.5">
               <span className="text-sm font-bold text-foreground">
                 {t("pos.invoiceSummary")}
               </span>
               <StatusBadge
-                value="info"
-                label={t("payment.manualMultiMethodBadge")}
+                value={isDelivery ? "pending_delivery" : "info"}
+                label={
+                  isDelivery
+                    ? t("delivery.deliveryModeBadge")
+                    : t("payment.manualMultiMethodBadge")
+                }
               />
             </div>
 
-            {/* Customer Selector / Quick Create */}
-            <div className="space-y-2 border-b border-border pb-3">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-semibold">
-                  <FiUser className="size-3.5 text-main-color" />
-                  {t("customer.selectForSale")}
-                </span>
-                {!selectedCustomer && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewCustPhone(customerSearch.trim());
-                      setNewCustType("individual");
-                      setQuickAddCustOpen(true);
-                    }}
-                    className="cursor-pointer text-[11px] font-semibold text-main-color hover:underline"
-                  >
-                    + {t("customer.quickAdd")}
-                  </button>
-                )}
-              </div>
-
-              {selectedCustomer ? (
-                <div className="space-y-1.5 rounded-xl border border-main-color/40 bg-main-color/10 px-3 py-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 font-bold">
-                        {selectedCustomer.customerCode && (
-                          <span className="rounded bg-main-color/20 px-1.5 py-0.5 font-mono text-[10px]">
-                            #{selectedCustomer.customerCode}
-                          </span>
-                        )}
-                        <span className="truncate">
-                          {selectedCustomer.name || selectedCustomer.phone}
-                        </span>
-                        <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-semibold text-foreground">
-                          {t(
-                            `customer.type.${selectedCustomer.customerType ?? "individual"}`,
-                          )}
-                        </span>
-                      </div>
-                      <div
-                        className="font-mono text-[11px] text-muted-foreground"
-                        dir="ltr"
+            <div
+              className={
+                isStacked
+                  ? "grid grid-cols-1 gap-5 lg:grid-cols-2"
+                  : "space-y-4"
+              }
+            >
+              <div className="space-y-4">
+                {canCreateDelivery && (
+                  <div className="space-y-2 border-b border-border pb-3">
+                    <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-muted p-1">
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceType("immediate")}
+                        className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                          !isDelivery
+                            ? "bg-card text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
                       >
-                        {selectedCustomer.phone}
-                      </div>
+                        {t("delivery.immediateSale")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceType("delivery")}
+                        className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                          isDelivery
+                            ? "bg-main-color text-white shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {t("delivery.deliverySale")}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedCustomer(null);
-                        setApplyCustomerCredit(false);
-                        setTransferOverpaymentToCredit(false);
-                        setAllowPartialPayment(false);
-                      }}
-                      aria-label={t("app.close")}
-                      className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted"
-                    >
-                      <FiX className="size-3.5" />
-                    </button>
+
+                    {isDelivery && (
+                      <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-foreground">
+                            {t("delivery.assignee")} *
+                          </label>
+                          <select
+                            value={deliveryAssigneeId}
+                            onChange={(e) =>
+                              setDeliveryAssigneeId(e.target.value)
+                            }
+                            className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-xs outline-none focus:border-ring"
+                          >
+                            <option value="">
+                              {t("delivery.selectAssignee")}
+                            </option>
+                            {assignablePersonnel.map((p) => (
+                              <option key={p._id} value={p._id}>
+                                {p.fullName} — {t(`status.${p.type}`)} (
+                                {p.phone})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              {t("delivery.phone")}
+                            </label>
+                            <input
+                              value={deliveryPhone}
+                              onChange={(e) => setDeliveryPhone(e.target.value)}
+                              placeholder={t("common.phone")}
+                              className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              {t("delivery.fee")}
+                            </label>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              inputMode="decimal"
+                              value={deliveryFeeMajor}
+                              onChange={(e) =>
+                                setDeliveryFeeMajor(e.target.value)
+                              }
+                              placeholder="0.00"
+                              className="num h-8 w-full rounded-lg border border-input bg-background px-2 text-xs outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                            {t("delivery.address")}
+                          </label>
+                          <input
+                            value={deliveryAddress}
+                            onChange={(e) => setDeliveryAddress(e.target.value)}
+                            placeholder={t("delivery.addressPlaceholder")}
+                            className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs outline-none"
+                          />
+                        </div>
+                        <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                          {t("delivery.deferredCollectionHint")}
+                        </p>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center justify-between border-t border-main-color/20 pt-1 text-[11px]">
-                    <span className="text-muted-foreground">
-                      {t("customer.balance")}:
+                )}
+
+                {/* Customer Selector / Quick Create */}
+                <div className="space-y-2 border-b border-border pb-3">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold">
+                      <FiUser className="size-3.5 text-main-color" />
+                      {t("customer.selectForSale")}
                     </span>
-                    <span
-                      className={`num font-bold ${
-                        customerBalanceMinor > 0
-                          ? "text-emerald-700 dark:text-emerald-300"
-                          : customerBalanceMinor < 0
-                            ? "text-red-700 dark:text-red-300"
-                            : "text-foreground"
-                      }`}
-                    >
-                      {customerBalanceMinor > 0 ? "+" : ""}
-                      <Money minor={customerBalanceMinor} />
-                    </span>
+                    {!selectedCustomer && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewCustPhone(customerSearch.trim());
+                          setNewCustType("individual");
+                          setQuickAddCustOpen(true);
+                        }}
+                        className="cursor-pointer text-[11px] font-semibold text-main-color hover:underline"
+                      >
+                        + {t("customer.quickAdd")}
+                      </button>
+                    )}
                   </div>
-                </div>
-              ) : (
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={customerSearch}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCustomerSearch(val);
-                      if (val.trim().length < 3) setCustomerHits([]);
-                    }}
-                    placeholder={t("customer.searchPlaceholder")}
-                    className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
-                  />
-                  {customerHits.length > 0 && (
-                    <div className="absolute z-30 mt-1 max-h-44 w-full overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg">
-                      {customerHits.map((c) => (
-                        <button
-                          key={c._id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedCustomer(c);
-                            setCustomerSearch("");
-                            setCustomerHits([]);
-                          }}
-                          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs hover:bg-muted"
-                        >
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate font-semibold">
-                              {c.name || "—"}
+
+                  {selectedCustomer ? (
+                    <div className="space-y-1.5 rounded-xl border border-main-color/40 bg-main-color/10 px-3 py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                            {selectedCustomer.customerCode && (
+                              <span className="rounded bg-main-color/20 px-1.5 py-0.5 font-mono text-[10px]">
+                                #{selectedCustomer.customerCode}
+                              </span>
+                            )}
+                            <span className="truncate">
+                              {selectedCustomer.name || selectedCustomer.phone}
                             </span>
-                            <span className="shrink-0 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px]">
+                            <span className="rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-semibold text-foreground">
                               {t(
-                                `customer.type.${c.customerType ?? "individual"}`,
+                                `customer.type.${selectedCustomer.customerType ?? "individual"}`,
                               )}
                             </span>
                           </div>
-                          <span
-                            className="shrink-0 font-mono text-[11px] text-muted-foreground"
+                          <div
+                            className="font-mono text-[11px] text-muted-foreground"
                             dir="ltr"
                           >
-                            {c.phone}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2 border-b border-border pb-3 text-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">
-                  {t("pos.subtotal")}
-                </span>
-                <Money minor={grossSubtotalMinor} />
-              </div>
-
-              {totalDiscountMinor > 0 && (
-                <div className="flex items-center justify-between text-xs text-amber-700 dark:text-amber-300">
-                  <span>{t("pos.totalDiscounts")}</span>
-                  <span>
-                    -<Money minor={totalDiscountMinor} />
-                  </span>
-                </div>
-              )}
-
-              {canDiscount && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {t("pos.invoiceDiscount")}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <select
-                        value={invoiceDiscountType}
-                        onChange={(e) => {
-                          setInvoiceDiscountType(
-                            e.target.value as "amount" | "percent",
-                          );
-                          setInvoiceDiscountMajor("");
-                        }}
-                        className="h-8 rounded-lg border border-input bg-background px-1.5 text-[11px] outline-none"
-                      >
-                        <option value="amount">
-                          {t("pos.discountTypeAmount")}
-                        </option>
-                        <option value="percent">
-                          {t("pos.discountTypePercent")}
-                        </option>
-                      </select>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        inputMode="decimal"
-                        placeholder={
-                          invoiceDiscountType === "percent" ? "0%" : "0.00"
-                        }
-                        value={invoiceDiscountMajor}
-                        onChange={(e) => setInvoiceDiscountMajor(e.target.value)}
-                        className="num h-8 w-20 rounded-lg border border-input bg-background px-2 text-xs outline-none focus:border-ring"
-                      />
-                    </div>
-                  </div>
-                  {invDiscMinor > 0 && (
-                    <input
-                      type="text"
-                      value={discountReason}
-                      onChange={(e) => setDiscountReason(e.target.value)}
-                      placeholder={t("pos.discountReasonPlaceholder")}
-                      className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-xs outline-none focus:border-ring"
-                    />
-                  )}
-                </div>
-              )}
-
-              {selectedCustomer && availableCreditMinor > 0 && (
-                <label className="flex cursor-pointer items-center justify-between rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs">
-                  <span className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-300">
-                    <input
-                      type="checkbox"
-                      checked={applyCustomerCredit}
-                      onChange={(e) => setApplyCustomerCredit(e.target.checked)}
-                      className="size-3.5 rounded"
-                    />
-                    {t("pos.applyCredit")}
-                  </span>
-                  <Money minor={availableCreditMinor} tone="deposit" />
-                </label>
-              )}
-
-              {creditAppliedMinor > 0 && (
-                <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
-                  <span>{t("pos.creditApplied")}</span>
-                  <span>
-                    -<Money minor={creditAppliedMinor} />
-                  </span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-2 text-base font-bold">
-                <span>{t("pos.totalDue")}</span>
-                <Money
-                  minor={dueAfterCreditMinor}
-                  tone="credit"
-                  className="text-xl font-extrabold"
-                />
-              </div>
-            </div>
-
-            {/* Multi-Method Manual Payment Lines */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold">
-                  {t("payment.methods")} ({currency})
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const remaining = Math.max(
-                        0,
-                        dueAfterCreditMinor -
-                          parsedPayments
-                            .slice(0, -1)
-                            .reduce((s, p) => s + p.amountMinor, 0),
-                      );
-                      setPaymentRows((prev) =>
-                        prev.map((row, idx) =>
-                          idx === prev.length - 1
-                            ? {
-                                ...row,
-                                amountMajor: (remaining / 100).toFixed(2),
-                              }
-                            : row,
-                        ),
-                      );
-                    }}
-                    className="cursor-pointer rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[10px] font-bold hover:bg-accent"
-                  >
-                    {t("payment.exactDue")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPaymentRows((prev) => [
-                        ...prev,
-                        {
-                          paymentMethod:
-                            prev[0]?.paymentMethod === "cash"
-                              ? "wallet"
-                              : "cash",
-                          amountMajor: "",
-                          referenceNumber: "",
-                        },
-                      ])
-                    }
-                    className="cursor-pointer text-[11px] font-semibold text-main-color hover:underline"
-                  >
-                    + {t("payment.addSplit")}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                {paymentRows.map((row, idx) => (
-                  <div
-                    key={idx}
-                    className="space-y-1.5 rounded-xl border border-border bg-muted/20 p-2"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        value={row.paymentMethod}
-                        onChange={(e) => {
-                          const val = e.target.value as PaymentMethod;
-                          setPaymentRows((prev) =>
-                            prev.map((r, i) =>
-                              i === idx ? { ...r, paymentMethod: val } : r,
-                            ),
-                          );
-                        }}
-                        className="h-9 flex-1 rounded-lg border border-input bg-background px-2 text-xs font-semibold outline-none"
-                      >
-                        {PAYMENT_METHOD_OPTIONS.map((m) => (
-                          <option key={m} value={m}>
-                            {t(`status.${m}`)}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        inputMode="decimal"
-                        placeholder="0.00"
-                        value={row.amountMajor}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPaymentRows((prev) =>
-                            prev.map((r, i) =>
-                              i === idx ? { ...r, amountMajor: val } : r,
-                            ),
-                          );
-                        }}
-                        className="num h-9 w-28 rounded-lg border border-input bg-background px-2.5 text-sm font-bold outline-none focus:border-main-color"
-                      />
-                      {paymentRows.length > 1 && (
+                            {selectedCustomer.phone}
+                          </div>
+                        </div>
                         <button
                           type="button"
-                          onClick={() =>
-                            setPaymentRows((prev) =>
-                              prev.filter((_, i) => i !== idx),
-                            )
-                          }
-                          className="cursor-pointer rounded p-1 text-destructive hover:bg-destructive/10"
+                          onClick={() => {
+                            setSelectedCustomer(null);
+                            setApplyCustomerCredit(false);
+                            setTransferOverpaymentToCredit(false);
+                            setAllowPartialPayment(false);
+                          }}
+                          aria-label={t("app.close")}
+                          className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted"
                         >
-                          <FiTrash2 className="size-3.5" />
+                          <FiX className="size-3.5" />
                         </button>
-                      )}
+                      </div>
+                      <div className="flex items-center justify-between border-t border-main-color/20 pt-1 text-[11px]">
+                        <span className="text-muted-foreground">
+                          {t("customer.balance")}:
+                        </span>
+                        <span
+                          className={`num font-bold ${
+                            customerBalanceMinor > 0
+                              ? "text-emerald-700 dark:text-emerald-300"
+                              : customerBalanceMinor < 0
+                                ? "text-red-700 dark:text-red-300"
+                                : "text-foreground"
+                          }`}
+                        >
+                          {customerBalanceMinor > 0 ? "+" : ""}
+                          <Money minor={customerBalanceMinor} />
+                        </span>
+                      </div>
                     </div>
-                    {row.paymentMethod !== "cash" && (
+                  ) : (
+                    <div className="relative">
                       <input
                         type="text"
-                        dir="ltr"
-                        placeholder={t("payment.referencePlaceholder")}
-                        value={row.referenceNumber}
+                        value={customerSearch}
                         onChange={(e) => {
                           const val = e.target.value;
+                          setCustomerSearch(val);
+                          if (val.trim().length < 3) setCustomerHits([]);
+                        }}
+                        placeholder={t("customer.searchPlaceholder")}
+                        className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
+                      />
+                      {customerHits.length > 0 && (
+                        <div className="absolute z-30 mt-1 max-h-44 w-full overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg">
+                          {customerHits.map((c) => (
+                            <button
+                              key={c._id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedCustomer(c);
+                                setCustomerSearch("");
+                                setCustomerHits([]);
+                              }}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs hover:bg-muted"
+                            >
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="truncate font-semibold">
+                                  {c.name || "—"}
+                                </span>
+                                <span className="shrink-0 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px]">
+                                  {t(
+                                    `customer.type.${c.customerType ?? "individual"}`,
+                                  )}
+                                </span>
+                              </div>
+                              <span
+                                className="shrink-0 font-mono text-[11px] text-muted-foreground"
+                                dir="ltr"
+                              >
+                                {c.phone}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2 border-b border-border pb-3 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">
+                      {t("pos.subtotal")}
+                    </span>
+                    <Money minor={grossSubtotalMinor} />
+                  </div>
+
+                  {totalDiscountMinor > 0 && (
+                    <div className="flex items-center justify-between text-xs text-amber-700 dark:text-amber-300">
+                      <span>{t("pos.totalDiscounts")}</span>
+                      <span>
+                        -<Money minor={totalDiscountMinor} />
+                      </span>
+                    </div>
+                  )}
+
+                  {canDiscount && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          {t("pos.invoiceDiscount")}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <select
+                            value={invoiceDiscountType}
+                            onChange={(e) => {
+                              setInvoiceDiscountType(
+                                e.target.value as "amount" | "percent",
+                              );
+                              setInvoiceDiscountMajor("");
+                            }}
+                            className="h-8 rounded-lg border border-input bg-background px-1.5 text-[11px] outline-none"
+                          >
+                            <option value="amount">
+                              {t("pos.discountTypeAmount")}
+                            </option>
+                            <option value="percent">
+                              {t("pos.discountTypePercent")}
+                            </option>
+                          </select>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            inputMode="decimal"
+                            placeholder={
+                              invoiceDiscountType === "percent" ? "0%" : "0.00"
+                            }
+                            value={invoiceDiscountMajor}
+                            onChange={(e) =>
+                              setInvoiceDiscountMajor(e.target.value)
+                            }
+                            className="num h-8 w-20 rounded-lg border border-input bg-background px-2 text-xs outline-none focus:border-ring"
+                          />
+                        </div>
+                      </div>
+                      {invDiscMinor > 0 && (
+                        <input
+                          type="text"
+                          value={discountReason}
+                          onChange={(e) => setDiscountReason(e.target.value)}
+                          placeholder={t("pos.discountReasonPlaceholder")}
+                          className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-xs outline-none focus:border-ring"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {selectedCustomer && availableCreditMinor > 0 && (
+                    <label className="flex cursor-pointer items-center justify-between rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs">
+                      <span className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-300">
+                        <input
+                          type="checkbox"
+                          checked={applyCustomerCredit}
+                          onChange={(e) =>
+                            setApplyCustomerCredit(e.target.checked)
+                          }
+                          className="size-3.5 rounded"
+                        />
+                        {t("pos.applyCredit")}
+                      </span>
+                      <Money minor={availableCreditMinor} tone="deposit" />
+                    </label>
+                  )}
+
+                  {creditAppliedMinor > 0 && (
+                    <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
+                      <span>{t("pos.creditApplied")}</span>
+                      <span>
+                        -<Money minor={creditAppliedMinor} />
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between pt-2 text-base font-bold">
+                    <span>{t("pos.totalDue")}</span>
+                    <Money
+                      minor={dueAfterCreditMinor}
+                      tone="credit"
+                      className="text-xl font-extrabold"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {/* Multi-Method Manual Payment Lines */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold">
+                      {t("payment.methods")} ({currency})
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const remaining = Math.max(
+                            0,
+                            dueAfterCreditMinor -
+                              parsedPayments
+                                .slice(0, -1)
+                                .reduce((s, p) => s + p.amountMinor, 0),
+                          );
                           setPaymentRows((prev) =>
-                            prev.map((r, i) =>
-                              i === idx ? { ...r, referenceNumber: val } : r,
+                            prev.map((row, idx) =>
+                              idx === prev.length - 1
+                                ? {
+                                    ...row,
+                                    amountMajor: (remaining / 100).toFixed(2),
+                                  }
+                                : row,
                             ),
                           );
                         }}
-                        className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[11px] outline-none focus:border-ring"
-                      />
+                        className="cursor-pointer rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[10px] font-bold hover:bg-accent"
+                      >
+                        {t("payment.exactDue")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPaymentRows((prev) => [
+                            ...prev,
+                            {
+                              paymentMethod:
+                                prev[0]?.paymentMethod === "cash"
+                                  ? "wallet"
+                                  : "cash",
+                              amountMajor: "",
+                              referenceNumber: "",
+                            },
+                          ])
+                        }
+                        className="cursor-pointer text-[11px] font-semibold text-main-color hover:underline"
+                      >
+                        + {t("payment.addSplit")}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {paymentRows.map((row, idx) => (
+                      <div
+                        key={idx}
+                        className="space-y-1.5 rounded-xl border border-border bg-muted/20 p-2"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={row.paymentMethod}
+                            onChange={(e) => {
+                              const val = e.target.value as PaymentMethod;
+                              setPaymentRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, paymentMethod: val } : r,
+                                ),
+                              );
+                            }}
+                            className="h-9 flex-1 rounded-lg border border-input bg-background px-2 text-xs font-semibold outline-none"
+                          >
+                            {PAYMENT_METHOD_OPTIONS.map((m) => (
+                              <option key={m} value={m}>
+                                {t(`status.${m}`)}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            inputMode="decimal"
+                            placeholder="0.00"
+                            value={row.amountMajor}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setPaymentRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, amountMajor: val } : r,
+                                ),
+                              );
+                            }}
+                            className="num h-9 w-28 rounded-lg border border-input bg-background px-2.5 text-sm font-bold outline-none focus:border-main-color"
+                          />
+                          {paymentRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPaymentRows((prev) =>
+                                  prev.filter((_, i) => i !== idx),
+                                )
+                              }
+                              className="cursor-pointer rounded p-1 text-destructive hover:bg-destructive/10"
+                            >
+                              <FiTrash2 className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        {row.paymentMethod !== "cash" && (
+                          <input
+                            type="text"
+                            dir="ltr"
+                            placeholder={t("payment.referencePlaceholder")}
+                            value={row.referenceNumber}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setPaymentRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? { ...r, referenceNumber: val }
+                                    : r,
+                                ),
+                              );
+                            }}
+                            className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[11px] outline-none focus:border-ring"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[50, 100, 200, 500].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() =>
+                          setPaymentRows((prev) => {
+                            const cashIdx = prev.findIndex(
+                              (r) => r.paymentMethod === "cash",
+                            );
+                            if (cashIdx >= 0) {
+                              return prev.map((r, i) =>
+                                i === cashIdx
+                                  ? { ...r, amountMajor: String(amt) }
+                                  : r,
+                              );
+                            }
+                            return [
+                              {
+                                paymentMethod: "cash",
+                                amountMajor: String(amt),
+                                referenceNumber: "",
+                              },
+                              ...prev,
+                            ];
+                          })
+                        }
+                        className="num cursor-pointer rounded-lg border border-border bg-muted/50 py-1.5 text-xs font-bold hover:bg-accent"
+                      >
+                        {amt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Customer Account Options for Partial Payment or Overpayment */}
+                {cart.length > 0 && selectedCustomer && unpaidMinor > 0 && (
+                  <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    <input
+                      type="checkbox"
+                      checked={allowPartialPayment}
+                      onChange={(e) => setAllowPartialPayment(e.target.checked)}
+                      className="size-4 rounded"
+                    />
+                    <span>
+                      {t("pos.allowPartialOnAccount")} (
+                      <Money minor={unpaidMinor} />)
+                    </span>
+                  </label>
+                )}
+
+                {cart.length > 0 && selectedCustomer && excessMinor > 0 && (
+                  <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                    <input
+                      type="checkbox"
+                      checked={transferOverpaymentToCredit}
+                      onChange={(e) =>
+                        setTransferOverpaymentToCredit(e.target.checked)
+                      }
+                      className="size-4 rounded"
+                    />
+                    <span>
+                      {t("pos.transferOverpaymentCredit")} (
+                      <Money minor={excessMinor} />)
+                    </span>
+                  </label>
+                )}
+
+                {cart.length > 0 && (
+                  <div
+                    className={`rounded-xl p-3 text-sm font-semibold ${
+                      paymentSettledValid
+                        ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                        : "bg-red-500/15 text-red-700 dark:text-red-300"
+                    }`}
+                  >
+                    {nonCashOverpaymentInvalid ? (
+                      <span className="text-xs">
+                        {t("pos.nonCashOverpayHint")}
+                      </span>
+                    ) : unpaidMinor > 0 ? (
+                      allowPartialPayment && selectedCustomer ? (
+                        <div className="flex items-center justify-between text-xs">
+                          <span>{t("pos.remainingToDebt")}</span>
+                          <Money minor={unpaidMinor} />
+                        </div>
+                      ) : (
+                        <span className="text-xs">
+                          {selectedCustomer
+                            ? t("pos.partialHintSelect")
+                            : t("pos.insufficientCash")}
+                        </span>
+                      )
+                    ) : transferOverpaymentToCredit && excessMinor > 0 ? (
+                      <div className="flex items-center justify-between text-xs">
+                        <span>{t("pos.addedToCredit")}</span>
+                        <Money minor={excessMinor} tone="deposit" />
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between">
+                        <span>{t("pos.changeReturned")}</span>
+                        <Money minor={changeMinor} tone="deposit" />
+                      </div>
                     )}
                   </div>
-                ))}
-              </div>
+                )}
 
-              <div className="grid grid-cols-4 gap-1.5">
-                {[50, 100, 200, 500].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() =>
-                      setPaymentRows((prev) => {
-                        const cashIdx = prev.findIndex(
-                          (r) => r.paymentMethod === "cash",
-                        );
-                        if (cashIdx >= 0) {
-                          return prev.map((r, i) =>
-                            i === cashIdx
-                              ? { ...r, amountMajor: String(amt) }
-                              : r,
-                          );
-                        }
-                        return [
-                          {
-                            paymentMethod: "cash",
-                            amountMajor: String(amt),
-                            referenceNumber: "",
-                          },
-                          ...prev,
-                        ];
+                <input
+                  type="text"
+                  placeholder={`${t("app.notes")} (${t("app.optional")})`}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
+                />
+
+                {saleTxGuard.isUnconfirmed && (
+                  <UnconfirmedTransactionAlert
+                    verifying={saleTxGuard.verifying}
+                    onVerify={() =>
+                      void saleTxGuard.verify({
+                        onAlreadyCompleted: (result) => {
+                          if (result.sale) {
+                            setLastReceipt(result.sale);
+                          }
+                          invalidateAfterMutation("sale_created");
+                          clearDraftInvoice();
+                        },
                       })
                     }
-                    className="num cursor-pointer rounded-lg border border-border bg-muted/50 py-1.5 text-xs font-bold hover:bg-accent"
-                  >
-                    {amt}
-                  </button>
-                ))}
+                    onDismiss={saleTxGuard.clearUnconfirmed}
+                  />
+                )}
+
+                <AppButton
+                  className="h-12 w-full text-base"
+                  disabled={!canCheckout || saleTxGuard.isUnconfirmed}
+                  loading={submitting}
+                  onClick={handleCompleteSale}
+                >
+                  <FiCheckCircle className="size-5" />
+                  {t("pos.completeSale")}
+                </AppButton>
+
+                <p className="text-center text-[11px] text-muted-foreground">
+                  {t("payment.manualNoGatewayNotice")}
+                </p>
               </div>
             </div>
-
-            {/* Customer Account Options for Partial Payment or Overpayment */}
-            {cart.length > 0 && selectedCustomer && unpaidMinor > 0 && (
-              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
-                <input
-                  type="checkbox"
-                  checked={allowPartialPayment}
-                  onChange={(e) => setAllowPartialPayment(e.target.checked)}
-                  className="size-4 rounded"
-                />
-                <span>
-                  {t("pos.allowPartialOnAccount")} (
-                  <Money minor={unpaidMinor} />)
-                </span>
-              </label>
-            )}
-
-            {cart.length > 0 && selectedCustomer && excessMinor > 0 && (
-              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
-                <input
-                  type="checkbox"
-                  checked={transferOverpaymentToCredit}
-                  onChange={(e) =>
-                    setTransferOverpaymentToCredit(e.target.checked)
-                  }
-                  className="size-4 rounded"
-                />
-                <span>
-                  {t("pos.transferOverpaymentCredit")} (
-                  <Money minor={excessMinor} />)
-                </span>
-              </label>
-            )}
-
-            {cart.length > 0 && (
-              <div
-                className={`rounded-xl p-3 text-sm font-semibold ${
-                  paymentSettledValid
-                    ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
-                    : "bg-red-500/15 text-red-700 dark:text-red-300"
-                }`}
-              >
-                {nonCashOverpaymentInvalid ? (
-                  <span className="text-xs">{t("pos.nonCashOverpayHint")}</span>
-                ) : unpaidMinor > 0 ? (
-                  allowPartialPayment && selectedCustomer ? (
-                    <div className="flex items-center justify-between text-xs">
-                      <span>{t("pos.remainingToDebt")}</span>
-                      <Money minor={unpaidMinor} />
-                    </div>
-                  ) : (
-                    <span className="text-xs">
-                      {selectedCustomer
-                        ? t("pos.partialHintSelect")
-                        : t("pos.insufficientCash")}
-                    </span>
-                  )
-                ) : transferOverpaymentToCredit && excessMinor > 0 ? (
-                  <div className="flex items-center justify-between text-xs">
-                    <span>{t("pos.addedToCredit")}</span>
-                    <Money minor={excessMinor} tone="deposit" />
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between">
-                    <span>{t("pos.changeReturned")}</span>
-                    <Money minor={changeMinor} tone="deposit" />
-                  </div>
-                )}
-              </div>
-            )}
-
-            <input
-              type="text"
-              placeholder={`${t("app.notes")} (${t("app.optional")})`}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
-            />
-
-            {saleTxGuard.isUnconfirmed && (
-              <UnconfirmedTransactionAlert
-                verifying={saleTxGuard.verifying}
-                onVerify={() =>
-                  void saleTxGuard.verify({
-                    onAlreadyCompleted: (result) => {
-                      if (result.sale) {
-                        setLastReceipt(result.sale);
-                      }
-                      invalidateAfterMutation("sale_created");
-                      clearDraftInvoice();
-                    },
-                  })
-                }
-                onDismiss={saleTxGuard.clearUnconfirmed}
-              />
-            )}
-
-            <AppButton
-              className="h-12 w-full text-base"
-              disabled={!canCheckout || saleTxGuard.isUnconfirmed}
-              loading={submitting}
-              onClick={handleCompleteSale}
-            >
-              <FiCheckCircle className="size-5" />
-              {t("pos.completeSale")}
-            </AppButton>
-
-            <p className="text-center text-[11px] text-muted-foreground">
-              {t("payment.manualNoGatewayNotice")}
-            </p>
           </div>
         </div>
       </div>

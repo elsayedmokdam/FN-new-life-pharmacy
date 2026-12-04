@@ -93,7 +93,8 @@ export const expenseSchema = (t: TFn) =>
     categoryId: z.string().min(1, t("val.required")),
     amountMajor: moneyRule(t, { minMinor: 1 }),
     expenseDate: dateRule(t),
-    description: z.string().trim().min(2, t("val.minChars", { min: 2 })).max(1000),
+    description: z.string().trim().max(1000).optional(),
+    otherDescription: z.string().trim().max(1000).optional(),
     paidFromDrawer: z.boolean().optional(),
   });
 
@@ -102,7 +103,8 @@ export const editExpenseSchema = (t: TFn) =>
     categoryId: z.string().min(1, t("val.required")),
     amountMajor: moneyRule(t, { minMinor: 1 }),
     expenseDate: dateRule(t),
-    description: z.string().trim().min(2, t("val.minChars", { min: 2 })).max(1000),
+    description: z.string().trim().max(1000).optional(),
+    otherDescription: z.string().trim().max(1000).optional(),
   });
 
 export const openShiftSchema = (t: TFn) =>
@@ -162,6 +164,11 @@ export const businessSettingsSchema = (t: TFn) =>
     timezone: z.string().trim().min(3, t("val.required")).max(60),
     receiptHeader: z.string().trim().max(300).optional(),
     receiptFooter: z.string().trim().max(300).optional(),
+    shiftLateGraceMinutes: z
+      .string()
+      .trim()
+      .optional()
+      .refine((v) => !v || (/^\d+$/.test(v) && Number(v) >= 0 && Number(v) <= 120), t("val.positiveInt")),
   });
 
 export const inventorySettingsSchema = (t: TFn) =>
@@ -172,6 +179,11 @@ export const inventorySettingsSchema = (t: TFn) =>
       .trim()
       .refine((v) => /^\d+$/.test(v) && Number(v) >= 7 && Number(v) <= 365, t("val.positiveInt")),
     expiryAlertDaysText: z.string().trim().optional(),
+    posNearExpiryAlertDays: z
+      .string()
+      .trim()
+      .optional()
+      .refine((v) => !v || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 365), t("val.positiveInt")),
     defaultMaxDiscountPct: z.string().trim().optional(),
     allowAnonymousReturns: z.boolean().optional(),
   });
@@ -184,6 +196,9 @@ export const whatsappSettingsSchema = (t: TFn) =>
     deadStockAlerts: z.boolean(),
     handoverDiscrepancyAlerts: z.boolean(),
     subscriptionAlerts: z.boolean(),
+    shiftLateAlerts: z.boolean().optional(),
+    deliveryAlerts: z.boolean().optional(),
+    payrollApprovalAlerts: z.boolean().optional(),
     whatsappEnabled: z.boolean(),
     whatsappPhone: optionalPhoneRule(t),
     whatsappFrequency: z.enum(["daily", "weekly"]),

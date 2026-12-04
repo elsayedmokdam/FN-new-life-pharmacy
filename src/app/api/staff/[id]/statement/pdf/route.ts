@@ -1,0 +1,53 @@
+import { NextRequest, NextResponse } from "next/server";
+import { BASE_URL } from "@/services/config";
+import { apiLanguage } from "@/services/utils/helpers/apiLanguage";
+import { getAccessToken } from "@/services/utils/helpers/getMyToken";
+import { isObjectId } from "@/services/utils/helpers/validators";
+
+/** Streams bilingual Employee Financial Statement PDF (Owner only, AR/RTL or EN/LTR). */
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const token = await getAccessToken();
+  if (!token) return new NextResponse("Unauthorized", { status: 401 });
+  if (!isObjectId(id)) return new NextResponse("Not found", { status: 404 });
+
+  const sp = req.nextUrl.searchParams;
+  const qs = new URLSearchParams();
+  qs.set("lang", sp.get("lang") === "en" ? "en" : "ar");
+  if (sp.get("from")) qs.set("from", sp.get("from")!);
+  if (sp.get("to")) qs.set("to", sp.get("to")!);
+
+  const res = await fetch(
+    `${BASE_URL}/payroll/employees/${id}/statement/pdf?${qs.toString()}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Accept-Language": await apiLanguage(),
+      },
+      cache: "no-store",
+    },
+  );
+
+  if (!res.ok) {
+    const body = await res
+      .json()
+      .catch(() => ({ message: "PDF export failed" }));
+    return NextResponse.json(
+      { message: body.message ?? "PDF export failed" },
+      { status: res.status },
+    );
+  }
+
+  return new NextResponse(res.body, {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition":
+        res.headers.get("content-disposition") ??
+        `inline; filename="employee-statement-${id}.pdf"`,
+      "Cache-Control": "no-store",
+    },
+  });
+}

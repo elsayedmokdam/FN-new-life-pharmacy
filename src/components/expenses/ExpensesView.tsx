@@ -122,9 +122,30 @@ export default function ExpensesView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, selectedBranchId, isOwner]);
 
+  const isOtherCategory = (catId: string) => {
+    const cat = categories.find((c) => c._id === catId);
+    if (!cat) return false;
+    if (cat.code?.toLowerCase() === "other") return true;
+    const en = cat.name.trim().toLowerCase();
+    const ar = (cat.nameAr ?? "").trim();
+    return en === "other" || ar === "أخرى" || ar === "اخري";
+  };
+
+  const [selectedCreateCatId, setSelectedCreateCatId] = useState("");
+  const [otherDescInput, setOtherDescInput] = useState("");
+  const [editCatId, setEditCatId] = useState("");
+  const [editOtherDescInput, setEditOtherDescInput] = useState("");
+
   const onCreateExpense = async (values: any) => {
+    const isOther = isOtherCategory(values.categoryId);
+    const trimmedOther = otherDescInput.trim();
+    if (isOther && trimmedOther.length < 3) {
+      notify.error(t("expense.otherDescriptionRequired"));
+      return;
+    }
     const amountMinor = parseMinor(values.amountMajor) ?? 0;
     const paidFromDrawer = isOwner ? Boolean(values.paidFromDrawer) : true;
+    const desc = String(values.description ?? "").trim();
     let payload: any;
     if (receiptFile) {
       const fd = new FormData();
@@ -134,7 +155,8 @@ export default function ExpensesView({
       fd.append("expenseDate", values.expenseDate);
       fd.append("paidFromDrawer", String(paidFromDrawer));
       fd.append("paymentMethod", "cash");
-      fd.append("description", values.description.trim());
+      fd.append("description", desc);
+      if (isOther) fd.append("otherDescription", trimmedOther);
       fd.append("receipt", receiptFile);
       payload = fd;
     } else {
@@ -145,7 +167,8 @@ export default function ExpensesView({
         expenseDate: values.expenseDate,
         paidFromDrawer,
         paymentMethod: "cash" as const,
-        description: values.description.trim(),
+        description: desc,
+        ...(isOther ? { otherDescription: trimmedOther } : {}),
       };
     }
     const res = await createExpenseAction(payload);
@@ -153,22 +176,33 @@ export default function ExpensesView({
     notify.success(t("app.createdSuccess"));
     invalidateAfterMutation("expense_mutated");
     setCreateOpen(false);
+    setSelectedCreateCatId("");
+    setOtherDescInput("");
     setReceiptFile(null);
     refreshExpenses(1);
   };
 
   const onEditExpense = async (values: any) => {
     if (!editing) return;
+    const isOther = isOtherCategory(values.categoryId);
+    const trimmedOther = editOtherDescInput.trim();
+    if (isOther && trimmedOther.length < 3) {
+      notify.error(t("expense.otherDescriptionRequired"));
+      return;
+    }
     const res = await updateExpenseAction(editing._id, {
       categoryId: values.categoryId,
       amountMinor: parseMinor(values.amountMajor) ?? editing.amountMinor,
       expenseDate: values.expenseDate,
-      description: values.description.trim(),
+      description: String(values.description ?? "").trim(),
+      otherDescription: isOther ? trimmedOther : "",
     });
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.updatedSuccess"));
     invalidateAfterMutation("expense_mutated");
     setEditing(null);
+    setEditCatId("");
+    setEditOtherDescInput("");
     refreshExpenses();
   };
 
@@ -244,17 +278,38 @@ export default function ExpensesView({
                 name: "categoryId",
                 type: "select",
                 label: t("expense.category"),
-                props: { options: catOptions },
+                props: {
+                  options: catOptions,
+                  onValueSelect: (val: string) => {
+                    setSelectedCreateCatId(val);
+                    if (!isOtherCategory(val)) setOtherDescInput("");
+                  },
+                },
               },
               { name: "amountMajor", type: "money", label: t("expense.amount") },
               { name: "expenseDate", type: "date", label: t("app.date") },
               {
                 name: "description",
                 type: "input",
-                label: t("expense.description"),
+                label: `${t("expense.description")} (${t("app.optional")})`,
               },
             ]}
           >
+            {isOtherCategory(selectedCreateCatId) && (
+              <div className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+                <label className="block text-xs font-bold text-foreground">
+                  {t("expense.otherDescriptionLabel")} *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={otherDescInput}
+                  onChange={(e) => setOtherDescInput(e.target.value)}
+                  placeholder={t("expense.otherDescriptionPlaceholder")}
+                  className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring"
+                />
+              </div>
+            )}
             <div className="space-y-1">
               <label className="block text-xs font-semibold">
                 {t("expense.receipt")}
@@ -302,7 +357,18 @@ export default function ExpensesView({
     {
       key: "description",
       header: t("expense.description"),
-      cell: (e) => <span className="text-xs">{e.description}</span>,
+      cell: (e) => (
+        <div className="space-y-0.5 text-xs">
+          {e.otherDescription && (
+            <div className="font-semibold text-foreground">
+              {e.otherDescription}
+            </div>
+          )}
+          {e.description && e.description !== e.otherDescription && (
+            <div className="text-muted-foreground">{e.description}</div>
+          )}
+        </div>
+      ),
     },
     {
       key: "amount",
@@ -346,7 +412,11 @@ export default function ExpensesView({
             <AppButton
               size="sm"
               variant="outline"
-              onClick={() => setEditing(e)}
+              onClick={() => {
+                setEditing(e);
+                setEditCatId(e.categoryId?._id ?? "");
+                setEditOtherDescInput(e.otherDescription ?? "");
+              }}
             >
               <FiEdit2 className="size-3.5" />
             </AppButton>
@@ -452,6 +522,8 @@ export default function ExpensesView({
         open={createOpen}
         onClose={() => {
           setCreateOpen(false);
+          setSelectedCreateCatId("");
+          setOtherDescInput("");
           setReceiptFile(null);
         }}
         title={t("expense.newExpense")}
@@ -481,14 +553,20 @@ export default function ExpensesView({
               name: "categoryId",
               type: "select",
               label: t("expense.category"),
-              props: { options: catOptions },
+              props: {
+                options: catOptions,
+                onValueSelect: (val: string) => {
+                  setSelectedCreateCatId(val);
+                  if (!isOtherCategory(val)) setOtherDescInput("");
+                },
+              },
             },
             { name: "amountMajor", type: "money", label: t("expense.amount") },
             { name: "expenseDate", type: "date", label: t("app.date") },
             {
               name: "description",
               type: "input",
-              label: t("expense.description"),
+              label: `${t("expense.description")} (${t("app.optional")})`,
             },
             {
               name: "paidFromDrawer",
@@ -497,6 +575,21 @@ export default function ExpensesView({
             },
           ]}
         >
+          {isOtherCategory(selectedCreateCatId) && (
+            <div className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+              <label className="block text-xs font-bold text-foreground">
+                {t("expense.otherDescriptionLabel")} *
+              </label>
+              <input
+                type="text"
+                required
+                value={otherDescInput}
+                onChange={(e) => setOtherDescInput(e.target.value)}
+                placeholder={t("expense.otherDescriptionPlaceholder")}
+                className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring"
+              />
+            </div>
+          )}
           <div className="space-y-1">
             <label className="block text-xs font-semibold">
               {t("expense.receipt")}
@@ -514,7 +607,11 @@ export default function ExpensesView({
       {/* Edit Expense Modal */}
       <Modal
         open={!!editing}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          setEditing(null);
+          setEditCatId("");
+          setEditOtherDescInput("");
+        }}
         title={t("expense.editExpense")}
       >
         {editing && (
@@ -536,17 +633,39 @@ export default function ExpensesView({
                 name: "categoryId",
                 type: "select",
                 label: t("expense.category"),
-                props: { options: catOptions },
+                props: {
+                  options: catOptions,
+                  onValueSelect: (val: string) => {
+                    setEditCatId(val);
+                    if (!isOtherCategory(val)) setEditOtherDescInput("");
+                  },
+                },
               },
               { name: "amountMajor", type: "money", label: t("expense.amount") },
               { name: "expenseDate", type: "date", label: t("app.date") },
               {
                 name: "description",
                 type: "input",
-                label: t("expense.description"),
+                label: `${t("expense.description")} (${t("app.optional")})`,
               },
             ]}
-          />
+          >
+            {isOtherCategory(editCatId) && (
+              <div className="space-y-1 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+                <label className="block text-xs font-bold text-foreground">
+                  {t("expense.otherDescriptionLabel")} *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editOtherDescInput}
+                  onChange={(e) => setEditOtherDescInput(e.target.value)}
+                  placeholder={t("expense.otherDescriptionPlaceholder")}
+                  className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring"
+                />
+              </div>
+            )}
+          </AppForm>
         )}
       </Modal>
 

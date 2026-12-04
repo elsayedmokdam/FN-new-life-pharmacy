@@ -18,11 +18,17 @@ export type MutationCacheEvent =
   | "expense_mutated"
   | "inventory_mutated"
   | "branch_mutated"
-  | "notification_mutated";
+  | "notification_mutated"
+  | "delivery_mutated"
+  | "delivery_personnel_mutated"
+  | "shift_schedule_mutated"
+  | "supplier_ledger_mutated"
+  | "payroll_mutated";
 
 const INVALIDATION_MAP: Record<MutationCacheEvent, CacheTag[]> = {
   sale_created: [
     "sales",
+    "deliveries",
     "inventory",
     "batches",
     "customers",
@@ -97,6 +103,38 @@ const INVALIDATION_MAP: Record<MutationCacheEvent, CacheTag[]> = {
   ],
   branch_mutated: ["branches", "dashboard", "inventory"],
   notification_mutated: ["notifications"],
+  delivery_mutated: [
+    "deliveries",
+    "sales",
+    "inventory",
+    "batches",
+    "customers",
+    "shifts",
+    "daily-closing",
+    "dashboard",
+    "reports",
+    "notifications",
+  ],
+  delivery_personnel_mutated: ["delivery-personnel"],
+  shift_schedule_mutated: ["shift-schedules", "attendance", "shifts", "notifications"],
+  supplier_ledger_mutated: [
+    "suppliers",
+    "supplier-ledger",
+    "purchases",
+    "shifts",
+    "daily-closing",
+    "dashboard",
+    "reports",
+  ],
+  payroll_mutated: [
+    "payroll",
+    "expenses",
+    "shifts",
+    "daily-closing",
+    "dashboard",
+    "reports",
+    "notifications",
+  ],
 };
 
 export function invalidateAfterMutation(event: MutationCacheEvent): void {

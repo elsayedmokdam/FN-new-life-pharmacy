@@ -35,6 +35,7 @@ export async function createExpenseAction(
         paidFromDrawer?: boolean;
         paymentMethod: "cash";
         description: string;
+        otherDescription?: string;
       },
 ) {
   return $SERVICE_REPOSITORY.Expenses.createExpense(payload);

@@ -524,7 +524,7 @@ function UnifiedMedicineReviewForm({
             className="h-9 w-full rounded-xl border border-input bg-background px-3 font-mono text-xs outline-none focus:border-ring"
           />
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-semibold">
               {t("medicine.packageSize")}

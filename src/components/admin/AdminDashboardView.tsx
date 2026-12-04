@@ -25,7 +25,7 @@ export default function AdminDashboardView({
 
   return (
     <div className="space-y-6 p-4 lg:p-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title={t("dashboard.totalOwners")}
           icon={<FiUsers className="size-5" />}

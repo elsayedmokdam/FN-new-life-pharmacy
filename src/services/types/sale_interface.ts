@@ -1,12 +1,19 @@
 import type {
   CustomerType,
+  DeliveryStatus,
   PaymentMethod,
   ReturnCondition,
+  SaleInvoiceType,
   SalePaymentStatus,
   SalePaymentSummary,
   SaleStatus,
   SaleUnit,
 } from "./enums";
+import type {
+  DeliveryAssigneeSnapshot,
+  DeliveryCollectionRecord,
+  DeliveryTimelineEntry,
+} from "./delivery_interface";
 import type {
   FefoAllocationPreview,
   FefoBatchSummary,
@@ -44,6 +51,10 @@ export interface PosScanResult {
   availableLooseStrips?: number;
   expiredStockQuantity: number;
   eligibleBatches: FefoBatchSummary[];
+  nearestEligibleBatch?: FefoBatchSummary | null;
+  daysUntilExpiry?: number | null;
+  isNearExpiry?: boolean;
+  nearExpiryThresholdDays?: number;
   fefoPreview: FefoAllocationPreview[];
   warnings: string[];
 }
@@ -190,6 +201,21 @@ export interface SaleInvoice {
   paymentStatus?: SalePaymentStatus;
   payments?: SalePaymentLine[];
   status: SaleStatus;
+  invoiceType?: SaleInvoiceType;
+  deliveryStatus?: DeliveryStatus | null;
+  deliveryAssigneeId?: string | null;
+  deliveryAssignee?: DeliveryAssigneeSnapshot | null;
+  deliveryAddress?: string | null;
+  deliveryPhone?: string | null;
+  deliveryFeeMinor?: number;
+  deliveryNotes?: string | null;
+  deliveryTimeline?: DeliveryTimelineEntry[];
+  deliverySettledAt?: string | null;
+  deliveryCancelledAt?: string | null;
+  deliveryCancelReason?: string | null;
+  deliveryShortfallAttribution?: "customer_unpaid" | "rider_shortage" | null;
+  deliveryRiderShortageMinor?: number;
+  deliveryCollections?: DeliveryCollectionRecord[];
   totalCogsMinor?: number; // owner only
   grossProfitMinor?: number; // owner only
   notes?: string;
@@ -230,6 +256,12 @@ export interface CreateSalePayload {
   applyCustomerCredit?: boolean;
   transferOverpaymentToCredit?: boolean;
   allowPartialPayment?: boolean;
+  invoiceType?: SaleInvoiceType;
+  deliveryAssigneeId?: string;
+  deliveryAddress?: string;
+  deliveryPhone?: string;
+  deliveryFeeMinor?: number;
+  deliveryNotes?: string;
   notes?: string;
   idempotencyKey?: string;
 }

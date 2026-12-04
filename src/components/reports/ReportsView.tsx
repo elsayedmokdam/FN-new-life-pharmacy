@@ -33,6 +33,9 @@ const REPORT_KINDS: ReportKind[] = [
   "returns",
   "branch_comparison",
   "staff_performance",
+  "delivery_performance",
+  "supplier_ledger",
+  "attendance",
 ];
 
 export default function ReportsView({ initial }: { initial: ReportPayload }) {
@@ -192,38 +195,180 @@ export default function ReportsView({ initial }: { initial: ReportPayload }) {
         }))}
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {s.cashSalesMinor !== undefined && (
-          <StatCard
-            title={t("dashboard.totalSales")}
-            value={<Money minor={s.cashSalesMinor} tone="credit" />}
-          />
-        )}
-        {s.grossProfitMinor !== undefined && (
-          <StatCard
-            title={t("dashboard.grossProfit")}
-            value={<Money minor={s.grossProfitMinor} tone="deposit" />}
-          />
-        )}
-        {s.netProfitMinor !== undefined && (
-          <StatCard
-            title={t("dashboard.netProfit")}
-            value={<Money minor={s.netProfitMinor} tone="auto" />}
-          />
-        )}
-        {s.totalExpensesMinor !== undefined && (
-          <StatCard
-            title={t("dashboard.totalExpenses")}
-            value={<Money minor={s.totalExpensesMinor} tone="debt" />}
-          />
-        )}
-        {s.totalInventoryValueMinor !== undefined && (
-          <StatCard
-            title={t("dashboard.inventoryValue")}
-            value={<Money minor={s.totalInventoryValueMinor} />}
-          />
-        )}
-      </div>
+      {kind === "profit" ? (
+        <div className="space-y-4">
+          {/* Section 1: Profit & Loss */}
+          <div className="space-y-2">
+            <h3 className="text-xs font-bold tracking-wide text-muted-foreground uppercase">
+              {t("report.section.pnl")}
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard
+                title={t("report.metric.grossSales")}
+                value={<Money minor={s.grossSalesMinor ?? 0} tone="credit" />}
+              />
+              <StatCard
+                title={t("report.metric.salesReturns")}
+                value={
+                  <Money
+                    minor={s.salesReturnsMinor ?? s.cashRefundsMinor ?? 0}
+                    tone="debt"
+                  />
+                }
+              />
+              <StatCard
+                title={t("report.metric.netSales")}
+                value={<Money minor={s.netSalesRevenueMinor ?? 0} tone="credit" />}
+              />
+              <StatCard
+                title={t("report.metric.cogs")}
+                value={<Money minor={s.cogsMinor ?? 0} />}
+              />
+              <StatCard
+                title={t("dashboard.grossProfit")}
+                value={<Money minor={s.grossProfitMinor ?? 0} tone="deposit" />}
+              />
+              <StatCard
+                title={t("report.metric.operatingExpenses")}
+                value={
+                  <Money minor={s.operatingExpensesMinor ?? 0} tone="debt" />
+                }
+              />
+              <StatCard
+                title={t("report.metric.employeeCompensation")}
+                value={
+                  <Money
+                    minor={s.employeeCompensationExpensesMinor ?? 0}
+                    tone="debt"
+                  />
+                }
+              />
+              <StatCard
+                title={t("report.metric.otherExpenses")}
+                value={
+                  <Money minor={s.otherCashExpensesMinor ?? 0} tone="debt" />
+                }
+              />
+              <StatCard
+                title={t("report.metric.netOperatingProfit")}
+                value={
+                  <Money
+                    minor={s.netOperatingProfitMinor ?? s.netProfitMinor ?? 0}
+                    tone="auto"
+                  />
+                }
+              />
+            </div>
+          </div>
+
+          {/* Section 2: Liabilities & Pending Collections */}
+          <div className="space-y-2">
+            <h3 className="text-xs font-bold tracking-wide text-muted-foreground uppercase">
+              {t("report.section.liabilities")}
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <StatCard
+                title={t("report.metric.supplierLiabilities")}
+                value={
+                  <Money
+                    minor={s.supplierOutstandingLiabilitiesMinor ?? 0}
+                    tone="debt"
+                  />
+                }
+              />
+              <StatCard
+                title={t("report.metric.employeeLiabilities")}
+                value={
+                  <Money
+                    minor={s.employeeOutstandingLiabilitiesMinor ?? 0}
+                    tone="debt"
+                  />
+                }
+              />
+              <StatCard
+                title={t("report.metric.pendingDeliveries")}
+                value={
+                  <Money
+                    minor={s.pendingDeliveryCollectionsMinor ?? 0}
+                    tone="credit"
+                  />
+                }
+              />
+            </div>
+          </div>
+
+          {/* Section 3: Actual Cash Movements */}
+          {s.actualCashMovements && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold tracking-wide text-muted-foreground uppercase">
+                {t("report.section.cashMovements")}
+              </h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <StatCard
+                  title={t("report.metric.totalCashIn")}
+                  value={
+                    <Money
+                      minor={s.actualCashMovements.totalCashInMinor ?? 0}
+                      tone="deposit"
+                    />
+                  }
+                />
+                <StatCard
+                  title={t("report.metric.totalCashOut")}
+                  value={
+                    <Money
+                      minor={s.actualCashMovements.totalCashOutMinor ?? 0}
+                      tone="withdrawal"
+                    />
+                  }
+                />
+                <StatCard
+                  title={t("report.metric.netCashFlow")}
+                  value={
+                    <Money
+                      minor={s.actualCashMovements.netCashFlowMinor ?? 0}
+                      tone="auto"
+                    />
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {s.cashSalesMinor !== undefined && (
+            <StatCard
+              title={t("dashboard.totalSales")}
+              value={<Money minor={s.cashSalesMinor} tone="credit" />}
+            />
+          )}
+          {s.grossProfitMinor !== undefined && (
+            <StatCard
+              title={t("dashboard.grossProfit")}
+              value={<Money minor={s.grossProfitMinor} tone="deposit" />}
+            />
+          )}
+          {s.netProfitMinor !== undefined && (
+            <StatCard
+              title={t("dashboard.netProfit")}
+              value={<Money minor={s.netProfitMinor} tone="auto" />}
+            />
+          )}
+          {s.totalExpensesMinor !== undefined && (
+            <StatCard
+              title={t("dashboard.totalExpenses")}
+              value={<Money minor={s.totalExpensesMinor} tone="debt" />}
+            />
+          )}
+          {s.totalInventoryValueMinor !== undefined && (
+            <StatCard
+              title={t("dashboard.inventoryValue")}
+              value={<Money minor={s.totalInventoryValueMinor} />}
+            />
+          )}
+        </div>
+      )}
 
       <DataTable
         columns={dynamicCols}

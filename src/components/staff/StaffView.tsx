@@ -2,7 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { FiEdit2, FiEye, FiKey, FiPlus, FiPower } from "react-icons/fi";
+import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
+import StaffPayrollPanel from "./StaffPayrollPanel";
+import StaffApprovalsPanel from "./StaffApprovalsPanel";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
 import SearchInput from "@/components/shared/search-input/SearchInput";
 import FilterSelect from "@/components/shared/filter-select/FilterSelect";
@@ -188,6 +191,9 @@ export default function StaffView({
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [staffTab, setStaffTab] = useState<"directory" | "payroll" | "approvals">(
+    "directory",
+  );
   const [pending, startTransition] = useTransition();
   const first = useRef(true);
 
@@ -421,6 +427,22 @@ export default function StaffView({
 
   return (
     <div className="space-y-4 p-4 lg:p-6">
+      <SegmentedTabs
+        value={staffTab}
+        onChange={setStaffTab}
+        options={[
+          { value: "directory", label: t("staff.directoryTab") },
+          { value: "payroll", label: t("staff.payrollTab") },
+          { value: "approvals", label: t("staff.approvalsTab") },
+        ]}
+      />
+
+      {staffTab === "payroll" ? (
+        <StaffPayrollPanel />
+      ) : staffTab === "approvals" ? (
+        <StaffApprovalsPanel />
+      ) : (
+        <>
       <DataTable
         columns={columns}
         rows={data.data}
@@ -460,6 +482,8 @@ export default function StaffView({
       />
 
       <TablePagination meta={data.meta} onPage={setPage} />
+        </>
+      )}
 
       {/* Create / Edit Staff Modal */}
       <Modal
