@@ -32,6 +32,7 @@ import { playScanBeep } from "@/components/shared/barcode-scanner/utils/sound";
 import PosImageIdentifyModal from "./PosImageIdentifyModal";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
+import { usePharmacyBranding } from "@/hooks/usePharmacyBranding";
 import {
   usePreservedState,
   useScrollRestoration,
@@ -131,6 +132,7 @@ export default function PosView({
   initialBranchId: string;
 }) {
   const { t, locale, dir } = useT();
+  const branding = usePharmacyBranding();
   const profile = useAppSelector((s) => s.user.profile);
   const branches = useAppSelector((s) => s.user.branches);
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
@@ -239,6 +241,10 @@ export default function PosView({
   const [deliveryNotes, setDeliveryNotes] = usePreservedState(
     "pos:deliveryNotes",
     "",
+  );
+  const [dispatchNow, setDispatchNow] = usePreservedState(
+    "pos:dispatchNow",
+    true,
   );
   const [assignablePersonnel, setAssignablePersonnel] = useState<
     DeliveryPerson[]
@@ -865,18 +871,20 @@ export default function PosView({
   const customerBalanceMinor = selectedCustomer?.balanceMinor ?? 0;
   const availableCreditMinor = Math.max(0, customerBalanceMinor);
   const creditAppliedMinor =
-    selectedCustomer && applyCustomerCredit
+    !isDelivery && selectedCustomer && applyCustomerCredit
       ? Math.min(totalDueMinor, availableCreditMinor)
       : 0;
   const dueAfterCreditMinor = Math.max(0, totalDueMinor - creditAppliedMinor);
 
-  const parsedPayments = paymentRows
-    .map((r) => ({
-      paymentMethod: r.paymentMethod,
-      amountMinor: Math.max(0, parseMinor(r.amountMajor) ?? 0),
-      referenceNumber: r.referenceNumber.trim() || undefined,
-    }))
-    .filter((r) => r.amountMinor > 0);
+  const parsedPayments = isDelivery
+    ? []
+    : paymentRows
+        .map((r) => ({
+          paymentMethod: r.paymentMethod,
+          amountMinor: Math.max(0, parseMinor(r.amountMajor) ?? 0),
+          referenceNumber: r.referenceNumber.trim() || undefined,
+        }))
+        .filter((r) => r.amountMinor > 0);
 
   const totalTenderedMinor = parsedPayments.reduce(
     (sum, p) => sum + p.amountMinor,
@@ -890,10 +898,12 @@ export default function PosView({
   const unpaidMinor = diffMinor < 0 ? -diffMinor : 0;
   const excessMinor = diffMinor > 0 ? diffMinor : 0;
   const nonCashOverpaymentInvalid =
+    !isDelivery &&
     excessMinor > 0 &&
     !transferOverpaymentToCredit &&
     excessMinor > cashTenderedMinor;
   const changeMinor =
+    !isDelivery &&
     excessMinor > 0 &&
     !transferOverpaymentToCredit &&
     !nonCashOverpaymentInvalid
@@ -909,7 +919,7 @@ export default function PosView({
     (!canDiscount || totalDiscountMinor > staffMaxAllowedMinor);
 
   const paymentSettledValid = isDelivery
-    ? Boolean(deliveryAssigneeId) && !nonCashOverpaymentInvalid
+    ? Boolean(deliveryAssigneeId)
     : !nonCashOverpaymentInvalid &&
       (diffMinor >= 0 || (allowPartialPayment && Boolean(selectedCustomer))) &&
       !(transferOverpaymentToCredit && !selectedCustomer);
@@ -934,24 +944,28 @@ export default function PosView({
                 createSaleAction({
                   branchId: activeBranchId,
                   customerId: selectedCustomer?._id,
-                  payments: parsedPayments,
-                  applyCustomerCredit: Boolean(
-                    selectedCustomer && applyCustomerCredit,
-                  ),
-                  transferOverpaymentToCredit: Boolean(
-                    selectedCustomer &&
-                    transferOverpaymentToCredit &&
-                    excessMinor > 0,
-                  ),
-                  allowPartialPayment: Boolean(
-                    !isDelivery &&
-                    selectedCustomer &&
-                    allowPartialPayment &&
-                    unpaidMinor > 0,
-                  ),
+                  ...(!isDelivery
+                    ? {
+                        payments: parsedPayments,
+                        applyCustomerCredit: Boolean(
+                          selectedCustomer && applyCustomerCredit,
+                        ),
+                        transferOverpaymentToCredit: Boolean(
+                          selectedCustomer &&
+                            transferOverpaymentToCredit &&
+                            excessMinor > 0,
+                        ),
+                        allowPartialPayment: Boolean(
+                          selectedCustomer &&
+                            allowPartialPayment &&
+                            unpaidMinor > 0,
+                        ),
+                      }
+                    : {}),
                   invoiceType,
                   ...(isDelivery
                     ? {
+                        dispatchNow,
                         deliveryAssigneeId,
                         deliveryAddress: deliveryAddress.trim() || undefined,
                         deliveryPhone: deliveryPhone.trim() || undefined,
@@ -1761,7 +1775,20 @@ export default function PosView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setInvoiceType("delivery")}
+                        data-testid="pos-mode-delivery-btn"
+                        onClick={() => {
+                          setInvoiceType("delivery");
+                          setPaymentRows([
+                            {
+                              paymentMethod: "cash",
+                              amountMajor: "",
+                              referenceNumber: "",
+                            },
+                          ]);
+                          setApplyCustomerCredit(false);
+                          setTransferOverpaymentToCredit(false);
+                          setAllowPartialPayment(false);
+                        }}
                         className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                           isDelivery
                             ? "bg-main-color text-white shadow-sm"
@@ -1836,6 +1863,15 @@ export default function PosView({
                             className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs outline-none"
                           />
                         </div>
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={dispatchNow}
+                            onChange={(e) => setDispatchNow(e.target.checked)}
+                            data-testid="pos-dispatch-now-checkbox"
+                          />
+                          <span>{t("delivery.dispatchNow")}</span>
+                        </label>
                         <p className="text-[11px] text-amber-800 dark:text-amber-300">
                           {t("delivery.deferredCollectionHint")}
                         </p>
@@ -2042,7 +2078,7 @@ export default function PosView({
                     </div>
                   )}
 
-                  {selectedCustomer && availableCreditMinor > 0 && (
+                  {!isDelivery && selectedCustomer && availableCreditMinor > 0 && (
                     <label className="flex cursor-pointer items-center justify-between rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs">
                       <span className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-300">
                         <input
@@ -2059,7 +2095,7 @@ export default function PosView({
                     </label>
                   )}
 
-                  {creditAppliedMinor > 0 && (
+                  {!isDelivery && creditAppliedMinor > 0 && (
                     <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
                       <span>{t("pos.creditApplied")}</span>
                       <span>
@@ -2068,8 +2104,17 @@ export default function PosView({
                     </div>
                   )}
 
+                  {isDelivery && deliveryFeeMinor > 0 && (
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span>{t("delivery.fee")}</span>
+                      <Money minor={deliveryFeeMinor} />
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between pt-2 text-base font-bold">
-                    <span>{t("pos.totalDue")}</span>
+                    <span>
+                      {isDelivery ? t("delivery.expectedCash") : t("pos.totalDue")}
+                    </span>
                     <Money
                       minor={dueAfterCreditMinor}
                       tone="credit"
@@ -2080,6 +2125,36 @@ export default function PosView({
               </div>
 
               <div className="space-y-4">
+                {isDelivery ? (
+                  <div
+                    data-testid="pos-delivery-deferred-card"
+                    className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between font-bold text-amber-900 dark:text-amber-200">
+                      <span>{t("status.pending_collection")}</span>
+                      <Money minor={totalDueMinor} />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>{t("pos.subtotal")}</span>
+                      <Money minor={Math.max(0, subtotalMinor - invDiscMinor)} />
+                    </div>
+                    {deliveryFeeMinor > 0 && (
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                        <span>{t("delivery.fee")}</span>
+                        <Money minor={deliveryFeeMinor} />
+                      </div>
+                    )}
+                    <p className="pt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                      {t("delivery.deferredCollectionHint")}
+                    </p>
+                    {!deliveryAssigneeId && (
+                      <p className="font-semibold text-destructive">
+                        {t("delivery.selectAssignee")}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <>
                 {/* Multi-Method Manual Payment Lines */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -2317,6 +2392,8 @@ export default function PosView({
                       </div>
                     )}
                   </div>
+                )}
+                  </>
                 )}
 
                 <input
@@ -2667,15 +2744,53 @@ export default function PosView({
       {lastReceipt && (
         <div className="print-only-receipt" dir={dir}>
           <div style={{ textAlign: "center", marginBottom: "8px" }}>
-            {lastReceipt.branch?.receiptHeader && (
-              <div style={{ fontWeight: 700 }}>
-                {lastReceipt.branch.receiptHeader}
+            {branding.logoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={branding.logoUrl}
+                alt={branding.displayName}
+                style={{
+                  maxHeight: "42px",
+                  maxWidth: "120px",
+                  objectFit: "contain",
+                  margin: "0 auto 4px",
+                  display: "block",
+                }}
+              />
+            )}
+            {(lastReceipt.branch?.receiptHeader || branding.receiptHeader) && (
+              <div style={{ fontWeight: 600, fontSize: "11px" }}>
+                {lastReceipt.branch?.receiptHeader || branding.receiptHeader}
               </div>
             )}
-            <div style={{ fontWeight: 800, fontSize: "14px" }}>
-              {lastReceipt.branch?.name || t("app.name")}
+            <div style={{ fontWeight: 800, fontSize: "15px" }}>
+              {branding.displayName}
             </div>
-            {lastReceipt.branch?.phone && <div>{lastReceipt.branch.phone}</div>}
+            {branding.commercialName &&
+              branding.commercialName !== branding.displayName && (
+                <div style={{ fontSize: "11px" }}>
+                  {branding.commercialName}
+                </div>
+              )}
+            {lastReceipt.branch?.name && (
+              <div style={{ fontWeight: 700, fontSize: "12px" }}>
+                {lastReceipt.branch.name}
+              </div>
+            )}
+            {(lastReceipt.branch?.phone || branding.primaryPhone) && (
+              <div>{lastReceipt.branch?.phone || branding.primaryPhone}</div>
+            )}
+            {(lastReceipt.branch?.address || branding.address) && (
+              <div style={{ fontSize: "10px" }}>
+                {lastReceipt.branch?.address || branding.address}
+              </div>
+            )}
+            {branding.taxRegistrationNumber && (
+              <div style={{ fontSize: "10px" }}>
+                {t("pharmacyProfile.taxRegistrationNumber")}:{" "}
+                {branding.taxRegistrationNumber}
+              </div>
+            )}
             <div>{lastReceipt.invoiceNumber}</div>
             {lastReceipt.customer && (
               <div>
@@ -2759,9 +2874,9 @@ export default function PosView({
               </span>
             </div>
           )}
-          {lastReceipt.branch?.receiptFooter && (
+          {(lastReceipt.branch?.receiptFooter || branding.receiptFooter) && (
             <div style={{ textAlign: "center", marginTop: "10px" }}>
-              {lastReceipt.branch.receiptFooter}
+              {lastReceipt.branch?.receiptFooter || branding.receiptFooter}
             </div>
           )}
         </div>

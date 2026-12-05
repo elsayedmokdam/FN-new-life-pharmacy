@@ -35,6 +35,8 @@ export interface UseCachedQueryOptions<T> {
   clearDataOnError?: boolean;
   /** Show `notify.apiError` when a fetch fails (default true). */
   notifyOnError?: boolean;
+  /** Always run a live background fetch on mount even when `initialData` was seeded (for router-cached operational queues). */
+  revalidateOnMount?: boolean;
 }
 
 export interface UseCachedQueryResult<T> {
@@ -62,6 +64,7 @@ export function useCachedQuery<T>({
   keepPreviousData = true,
   clearDataOnError = false,
   notifyOnError = true,
+  revalidateOnMount = false,
 }: UseCachedQueryOptions<T>): UseCachedQueryResult<T> {
   const { queryScope } = useCacheScope(branchIdOverride);
   const { isOffline } = useNetworkStatus();
@@ -222,6 +225,12 @@ export function useCachedQuery<T>({
       setError(null);
       setIsLoading(false);
       setIsRefreshing(false);
+      if (!revalidateOnMount) {
+        return;
+      }
+      // Revalidate live in the background when opted in (e.g., Pending Delivery Invoices)
+      // so prefetched or Next.js Router Cache SSR payloads never mask newly created records.
+      void executeFetch({ force: true });
       return;
     }
 
@@ -235,7 +244,7 @@ export function useCachedQuery<T>({
     }
 
     void executeFetch({ force: staleTimeMs === 0 });
-  }, [enabled, key, executeFetch, staleTimeMs, gcTimeMs]);
+  }, [enabled, key, executeFetch, staleTimeMs, gcTimeMs, revalidateOnMount]);
 
   // Subscribe to targeted tag invalidations & cache updates for this active key
   useEffect(() => {

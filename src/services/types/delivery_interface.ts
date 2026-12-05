@@ -1,9 +1,11 @@
 import type {
+  DeliveryCollectionStatus,
   DeliveryPersonType,
   DeliveryStatus,
   PaymentMethod,
+  SaleUnit,
 } from "./enums";
-import type { SaleInvoice } from "./sale_interface";
+import type { SaleInvoice, SaleReturn } from "./sale_interface";
 
 export interface DeliveryPerson {
   _id: string;
@@ -57,17 +59,25 @@ export interface DeliveryCollectionRecord {
   salesInvoiceId: string;
   branchId: string;
   shiftId?: string | null;
+  entryType?: "collection" | "reversal" | "adjustment";
+  reversesCollectionId?: string | null;
+  isReversed?: boolean;
   expectedAmountMinor: number;
+  remainingBeforeMinor?: number;
   collectedAmountMinor: number;
+  remainingAfterMinor?: number;
   shortfallMinor: number;
   excessMinor: number;
+  shortfallResolution?: "keep_pending" | "customer_unpaid" | "rider_shortage" | null;
   shortfallAttribution?: "customer_unpaid" | "rider_shortage" | null;
   discrepancyReason?: string | null;
+  overCollectionApprovedBy?: { _id: string; fullName: string } | string | null;
   paymentMethod: PaymentMethod;
   referenceNumber?: string | null;
   receiptFileId?: string | null;
   notes?: string | null;
   reconciledBy?: { _id: string; fullName: string } | string;
+  collectedAt?: string;
   reconciledAt: string;
 }
 
@@ -110,6 +120,8 @@ export interface PendingDeliveriesResponse {
     pendingCount: number;
     pendingExpectedMinor: number;
     pendingTotalMinor: number;
+    pendingCollectedMinor?: number;
+    reconciliationRequiredCount?: number;
   };
   data: SaleInvoice[];
   meta: {
@@ -122,11 +134,18 @@ export interface PendingDeliveriesResponse {
   };
 }
 
+export interface DispatchDeliveryPayload {
+  deliveryAssigneeId?: string;
+  note?: string;
+}
+
 export interface UpdateDeliveryStatusPayload {
   deliveryStatus: Extract<
     DeliveryStatus,
     | "preparing"
     | "out_for_delivery"
+    | "delivered"
+    | "failed"
     | "delivered_awaiting_collection"
     | "returned_awaiting_reconciliation"
   >;
@@ -137,14 +156,48 @@ export interface UpdateDeliveryStatusPayload {
 export interface ReconcileDeliveryPayload {
   collectedAmountMinor: number;
   paymentMethod: PaymentMethod;
+  collectedAt?: string;
   referenceNumber?: string;
+  shortfallResolution?: "keep_pending" | "customer_unpaid" | "rider_shortage" | null;
   shortfallAttribution?: "customer_unpaid" | "rider_shortage" | null;
   discrepancyReason?: string;
+  ownerApproverEmail?: string;
+  ownerApproverPassword?: string;
+  ownerApprover?: {
+    email: string;
+    password: string;
+  };
   notes?: string;
   idempotencyKey?: string;
+}
+
+export interface ReverseDeliveryCollectionPayload {
+  reason: string;
+  idempotencyKey?: string;
+}
+
+export interface FailOrReturnDeliveryPayload {
+  outcome?: "failed" | "returned";
+  reason: string;
+  items?: Array<{
+    salesInvoiceItemId: string;
+    quantity: number;
+    returnUnit?: SaleUnit;
+    returnUnitQuantity?: number;
+  }>;
+  refundPaymentMethod?: PaymentMethod;
+  refundToCustomerCreditMinor?: number;
+  idempotencyKey?: string;
+}
+
+export interface FailOrReturnDeliveryResponse {
+  sale: SaleInvoice;
+  salesReturn: SaleReturn;
 }
 
 export interface CancelDeliveryPayload {
   status?: "cancelled" | "failed";
   reason: string;
 }
+
+export type PendingDeliveriesFilterStatus = DeliveryCollectionStatus;

@@ -4,8 +4,18 @@ import { getInventorySettingsService } from "./getInventorySettings.service";
 import { updateInventorySettingsService } from "./updateInventorySettings.service";
 import { getPlatformSettingsService } from "./getPlatformSettings.service";
 import { updatePlatformSettingsService } from "./updatePlatformSettings.service";
+import {
+  deletePharmacyLogoService,
+  getPharmacyProfileService,
+  updatePharmacyProfileService,
+  uploadPharmacyLogoService,
+} from "./pharmacyProfile.service";
 
 export const SettingsRepo = {
+  getProfile: getPharmacyProfileService,
+  updateProfile: updatePharmacyProfileService,
+  uploadLogo: uploadPharmacyLogoService,
+  deleteLogo: deletePharmacyLogoService,
   getBusiness: getBusinessSettingsService,
   updateBusiness: updateBusinessSettingsService,
   getInventory: getInventorySettingsService,

@@ -45,6 +45,8 @@ import {
 } from "../ui/dropdown-menu";
 import { useAppDispatch, useAppSelector } from "@/redux/store/hooks";
 import { setPrivacy, setSelectedBranchId } from "@/redux/store/slices/uiSlice";
+import { setPharmacyProfile } from "@/redux/store/slices/userSlice";
+import { usePharmacyBranding } from "@/hooks/usePharmacyBranding";
 import { useT } from "@/i18n/LocaleProvider";
 import { setLocaleAction } from "@/services/actions/locale.action";
 import { setSelectedBranchAction } from "@/services/actions/branch.action";
@@ -89,6 +91,12 @@ function Logo({
   compact?: boolean;
 }) {
   const { t } = useT();
+  const branding = usePharmacyBranding();
+  const titleText = branding.displayName;
+  const subtitleText = branding.isPlatformContext
+    ? t("app.subtitle")
+    : branding.activeBranch?.name || branding.platformName;
+
   return (
     <Link
       href={homeHref}
@@ -96,19 +104,31 @@ function Logo({
         "flex min-w-0 items-center gap-3",
         compact && "justify-center",
       )}
-      aria-label={t("app.name")}
-      title={compact ? t("app.name") : undefined}
+      aria-label={titleText}
+      title={compact ? titleText : undefined}
     >
-      <span className="flex size-10 items-center justify-center rounded-xl bg-linear-to-br from-main-color to-emerald-500 text-white shadow-md">
-        <FiPlusSquare className="size-5" />
-      </span>
+      {branding.logoUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={branding.logoUrl}
+          alt={titleText}
+          className="size-10 shrink-0 rounded-xl border border-border bg-white object-contain p-0.5 shadow-sm"
+        />
+      ) : (
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-main-color to-emerald-500 text-white shadow-md">
+          <FiPlusSquare className="size-5" />
+        </span>
+      )}
       {!compact && (
         <div className="min-w-0">
-          <span className="block truncate text-base font-bold text-foreground">
-            {t("app.name")}
+          <span
+            data-testid="sidebar-brand-name"
+            className="block truncate text-base font-bold text-foreground"
+          >
+            {titleText}
           </span>
           <span className="block truncate text-[11px] text-muted-foreground">
-            {t("app.subtitle")}
+            {subtitleText}
           </span>
         </div>
       )}
@@ -130,6 +150,7 @@ export default function AppShell({
   const unread = useAppSelector((s) => s.ui.unreadNotifications);
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
   const { t, locale } = useT();
+  const branding = usePharmacyBranding();
   const [open, setOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [, startTransition] = useTransition();
@@ -226,6 +247,11 @@ export default function AppShell({
               icon: FiShoppingBag,
             },
             { href: "/owner/sales", label: t("nav.sales"), icon: FiFileText },
+            {
+              href: "/owner/pending-deliveries",
+              label: t("nav.pendingDeliveries"),
+              icon: FiTruck,
+            },
             { href: "/owner/shifts", label: t("nav.shifts"), icon: FiClock },
             {
               href: "/owner/daily-closing",
@@ -273,6 +299,11 @@ export default function AppShell({
             },
             { href: "/staff/pos", label: t("nav.pos"), icon: FiShoppingCart },
             { href: "/staff/sales", label: t("nav.sales"), icon: FiFileText },
+            {
+              href: "/staff/pending-deliveries",
+              label: t("nav.pendingDeliveries"),
+              icon: FiTruck,
+            },
             {
               href: "/staff/customers",
               label: t("nav.customers"),
@@ -342,6 +373,7 @@ export default function AppShell({
 
   const logout = async () => {
     purgeAllClientCaches();
+    dispatch(setPharmacyProfile(null));
     await logoutAction().catch(() => {});
     dispatch(setSelectedBranchId(""));
     await signOut({ redirect: false });
@@ -536,6 +568,17 @@ export default function AppShell({
                 <FiChevronsLeft className="size-5 rtl:rotate-180" />
               )}
             </button>
+
+            {viewer.role !== "super_admin" && (
+              <div className="hidden min-w-0 items-center gap-2 border-e border-border pe-2.5 md:flex">
+                <span
+                  data-testid="header-brand-name"
+                  className="max-w-[180px] truncate text-sm font-bold text-foreground"
+                >
+                  {branding.displayName}
+                </span>
+              </div>
+            )}
 
             {viewer.role !== "super_admin" && activeBranches.length > 0 && (
               <div className="flex items-center gap-1.5">

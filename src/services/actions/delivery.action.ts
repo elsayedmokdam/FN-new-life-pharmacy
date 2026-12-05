@@ -6,7 +6,10 @@ import type { ListParams } from "../types/api_interface";
 import type {
   CancelDeliveryPayload,
   CreateDeliveryPersonPayload,
+  DispatchDeliveryPayload,
+  FailOrReturnDeliveryPayload,
   ReconcileDeliveryPayload,
+  ReverseDeliveryCollectionPayload,
   UpdateDeliveryPersonPayload,
   UpdateDeliveryStatusPayload,
 } from "../types/delivery_interface";
@@ -53,6 +56,7 @@ export async function listPendingDeliveriesAction(
   params: ListParams & {
     branchId?: string;
     deliveryStatus?: string;
+    collectionStatus?: string;
     deliveryAssigneeId?: string;
     includeSettled?: boolean;
     from?: string;
@@ -60,6 +64,14 @@ export async function listPendingDeliveriesAction(
   } = {},
 ) {
   return $SERVICE_REPOSITORY.Delivery.listPendingDeliveries(params);
+}
+
+export async function dispatchDeliveryAction(
+  saleId: string,
+  payload: DispatchDeliveryPayload = {},
+) {
+  if (!isObjectId(saleId)) return invalidIdResult();
+  return $SERVICE_REPOSITORY.Delivery.dispatchDelivery(saleId, payload);
 }
 
 export async function updateDeliveryStatusAction(
@@ -79,6 +91,27 @@ export async function reconcileDeliveryCollectionAction(
     saleId,
     payload,
   );
+}
+
+export async function reverseDeliveryCollectionAction(
+  saleId: string,
+  collectionId: string,
+  payload: ReverseDeliveryCollectionPayload,
+) {
+  if (!isObjectId(saleId) || !isObjectId(collectionId)) return invalidIdResult();
+  return $SERVICE_REPOSITORY.Delivery.reverseDeliveryCollection(
+    saleId,
+    collectionId,
+    payload,
+  );
+}
+
+export async function failOrReturnDeliveryAction(
+  saleId: string,
+  payload: FailOrReturnDeliveryPayload,
+) {
+  if (!isObjectId(saleId)) return invalidIdResult();
+  return $SERVICE_REPOSITORY.Delivery.failOrReturnDelivery(saleId, payload);
 }
 
 export async function cancelDeliveryAction(

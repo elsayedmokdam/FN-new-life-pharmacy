@@ -11,10 +11,11 @@ export const metadata: Metadata = { title: "Settings" };
 
 export default async function OwnerSettingsPage() {
   const { t } = await getT();
-  const [bizRes, invRes, waRes] = await Promise.all([
+  const [bizRes, invRes, waRes, profileRes] = await Promise.all([
     $SERVICE_REPOSITORY.Settings.getBusiness(),
     $SERVICE_REPOSITORY.Settings.getInventory(),
     $SERVICE_REPOSITORY.Whatsapp.getSettings(),
+    $SERVICE_REPOSITORY.Settings.getProfile(),
   ]);
   const err = firstError(bizRes, invRes, waRes);
 
@@ -31,6 +32,7 @@ export default async function OwnerSettingsPage() {
       ) : (
         <SettingsView
           role="owner"
+          pharmacyProfile={profileRes.ok ? profileRes.data.data : null}
           business={bizRes.ok ? bizRes.data.data : null}
           inventory={invRes.ok ? invRes.data.data : null}
           whatsapp={waRes.ok ? waRes.data.data : null}

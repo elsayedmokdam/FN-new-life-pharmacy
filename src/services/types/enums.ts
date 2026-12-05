@@ -101,11 +101,19 @@ export type SaleInvoiceType = "immediate" | "delivery";
 export type DeliveryStatus =
   | "preparing"
   | "out_for_delivery"
+  | "delivered"
+  | "failed"
+  | "partially_returned"
+  | "returned"
   | "delivered_awaiting_collection"
   | "returned_awaiting_reconciliation"
   | "completed"
-  | "cancelled"
-  | "failed";
+  | "cancelled";
+export type DeliveryCollectionStatus =
+  | "pending_collection"
+  | "partially_collected"
+  | "fully_collected"
+  | "reconciliation_required";
 export type DeliveryPersonType =
   | "internal_employee"
   | "external_individual"

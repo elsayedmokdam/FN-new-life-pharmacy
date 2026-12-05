@@ -10,6 +10,7 @@ import {
 } from "react-icons/fi";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import { useT } from "@/i18n/LocaleProvider";
+import { usePharmacyBranding } from "@/hooks/usePharmacyBranding";
 import { formatDateTime } from "@/lib/format";
 import type { StaffDashboardPayload } from "@/services/types/dashboard_interface";
 
@@ -19,6 +20,7 @@ export default function StaffDashboardView({
   data: StaffDashboardPayload;
 }) {
   const { t, locale } = useT();
+  const branding = usePharmacyBranding();
   const shift = data.currentShift;
 
   const actions = [
@@ -50,6 +52,32 @@ export default function StaffDashboardView({
 
   return (
     <div className="space-y-6 p-4 lg:p-6">
+      {/* Branded Tenant Identity Banner */}
+      <div className="flex items-center gap-3.5 rounded-2xl border border-border bg-card p-4 shadow-sm">
+        {branding.logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={branding.logoUrl}
+            alt={branding.displayName}
+            className="size-11 shrink-0 rounded-xl border border-border bg-white object-contain p-1 shadow-xs"
+          />
+        ) : (
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-main-color/15 text-base font-extrabold text-main-color">
+            {branding.displayName.slice(0, 1).toUpperCase()}
+          </span>
+        )}
+        <div className="min-w-0">
+          <h2 className="truncate text-base font-bold text-foreground">
+            {branding.displayName}
+          </h2>
+          <p className="truncate text-xs text-muted-foreground">
+            {[branding.activeBranch?.name, branding.primaryPhone]
+              .filter(Boolean)
+              .join(" · ") || branding.platformName}
+          </p>
+        </div>
+      </div>
+
       {/* Strictly blind shift status banner (zero financial numbers) */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
         <div className="flex items-center gap-3">

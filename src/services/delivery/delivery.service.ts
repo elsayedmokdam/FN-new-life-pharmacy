@@ -8,12 +8,15 @@ import type {
   CreateDeliveryPersonPayload,
   DeliveryCollectionRecord,
   DeliveryPerson,
+  DispatchDeliveryPayload,
+  FailOrReturnDeliveryPayload,
   PendingDeliveriesResponse,
   ReconcileDeliveryPayload,
+  ReverseDeliveryCollectionPayload,
   UpdateDeliveryPersonPayload,
   UpdateDeliveryStatusPayload,
 } from "../types/delivery_interface";
-import type { SaleInvoice } from "../types/sale_interface";
+import type { SaleInvoice, SaleReturn } from "../types/sale_interface";
 
 export const listDeliveryPersonnelService = async (
   params: ListParams & {
@@ -84,6 +87,7 @@ export const listPendingDeliveriesService = async (
   params: ListParams & {
     branchId?: string;
     deliveryStatus?: string;
+    collectionStatus?: string;
     deliveryAssigneeId?: string;
     includeSettled?: boolean;
     from?: string;
@@ -100,6 +104,18 @@ export const listPendingDeliveriesService = async (
   });
   return httpClient.get<ApiResponse<PendingDeliveriesResponse>>(
     `${BASE_URL}/sales/deliveries/pending${qs}`,
+    { requiredAuthToken: true, token },
+  );
+};
+
+export const dispatchDeliveryService = async (
+  saleId: string,
+  payload: DispatchDeliveryPayload = {},
+): Promise<HttpResult<ApiResponse<SaleInvoice>>> => {
+  const token = await getAccessToken();
+  return httpClient.post<ApiResponse<SaleInvoice>>(
+    `${BASE_URL}/sales/${saleId}/delivery-dispatch`,
+    payload,
     { requiredAuthToken: true, token },
   );
 };
@@ -138,6 +154,45 @@ export const reconcileDeliveryCollectionService = async (
   }
   return httpClient.post(
     `${BASE_URL}/sales/${saleId}/delivery-collect`,
+    payload,
+    { requiredAuthToken: true, token },
+  );
+};
+
+export const reverseDeliveryCollectionService = async (
+  saleId: string,
+  collectionId: string,
+  payload: ReverseDeliveryCollectionPayload,
+): Promise<
+  HttpResult<
+    ApiResponse<{
+      reversal: DeliveryCollectionRecord;
+      sale: SaleInvoice;
+    }>
+  >
+> => {
+  const token = await getAccessToken();
+  return httpClient.post(
+    `${BASE_URL}/sales/${saleId}/delivery-collections/${collectionId}/reverse`,
+    payload,
+    { requiredAuthToken: true, token },
+  );
+};
+
+export const failOrReturnDeliveryService = async (
+  saleId: string,
+  payload: FailOrReturnDeliveryPayload,
+): Promise<
+  HttpResult<
+    ApiResponse<{
+      sale: SaleInvoice;
+      salesReturn: SaleReturn;
+    }>
+  >
+> => {
+  const token = await getAccessToken();
+  return httpClient.post(
+    `${BASE_URL}/sales/${saleId}/delivery-fail-return`,
     payload,
     { requiredAuthToken: true, token },
   );

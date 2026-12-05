@@ -12,6 +12,9 @@ import AppCheckbox from "@/components/shared/app-checkbox/AppCheckbox";
 import AppTextarea from "@/components/shared/app-textarea/AppTextarea";
 import AppButton from "@/components/shared/app-button/AppButton";
 import { useT } from "@/i18n/LocaleProvider";
+import { useAppDispatch, useAppSelector } from "@/redux/store/hooks";
+import { setPharmacyProfile } from "@/redux/store/slices/userSlice";
+import PharmacyProfilePanel from "./PharmacyProfilePanel";
 import { formatRate, parseRateBps } from "@/lib/money";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
 import { setLocaleAction } from "@/services/actions/locale.action";
@@ -32,6 +35,7 @@ import type { RoleType } from "@/services/types/enums";
 import type {
   BusinessSettings,
   InventorySettings,
+  PharmacyProfile,
   PlatformSettings,
   WhatsappSettings,
 } from "@/services/types/settings_interface";
@@ -45,12 +49,14 @@ const COMPONENTS = {
 
 export default function SettingsView({
   role,
+  pharmacyProfile,
   business,
   inventory,
   whatsapp,
   platform,
 }: {
   role: RoleType;
+  pharmacyProfile?: PharmacyProfile | null;
   business?: BusinessSettings | null;
   inventory?: InventorySettings | null;
   whatsapp?: WhatsappSettings | null;
@@ -59,12 +65,22 @@ export default function SettingsView({
   const { t, locale } = useT();
   const { theme, setTheme } = useTheme();
   const router = useRouter();
+  const dispatch = useAppDispatch();
+  const userProfile = useAppSelector((s) => s.user.profile);
   const isOwner = role === "owner";
   const isSuperAdmin = role === "super_admin";
+  const canEditProfile =
+    isOwner || Boolean(userProfile?.permissions?.canManageSettings);
 
   const [tab, setTab] = useState<
-    "account" | "appearance" | "whatsapp" | "business" | "inventory" | "platform"
-  >(isSuperAdmin ? "platform" : "account");
+    | "profile"
+    | "account"
+    | "appearance"
+    | "whatsapp"
+    | "business"
+    | "inventory"
+    | "platform"
+  >(isSuperAdmin ? "platform" : "profile");
   const [pending, startTransition] = useTransition();
 
   const pwSchema = useMemo(
@@ -137,6 +153,9 @@ export default function SettingsView({
         : {}),
     });
     if (!res.ok) return notify.apiError(res.error);
+    if (res.data?.data) {
+      dispatch(setPharmacyProfile(res.data.data as PharmacyProfile));
+    }
     notify.success(t("app.savedSuccess"));
     router.refresh();
   };
@@ -185,7 +204,7 @@ export default function SettingsView({
   const tabs: Array<{ value: typeof tab; label: string }> = [
     ...(isSuperAdmin
       ? [{ value: "platform" as const, label: t("settings.platform") }]
-      : []),
+      : [{ value: "profile" as const, label: t("settings.pharmacyProfile") }]),
     { value: "account", label: t("settings.account") },
     { value: "appearance", label: t("settings.appearance") },
     ...(isOwner
@@ -200,6 +219,13 @@ export default function SettingsView({
   return (
     <div className="space-y-5 p-4 lg:p-6">
       <SegmentedTabs value={tab} onChange={setTab} options={tabs} />
+
+      {tab === "profile" && !isSuperAdmin && (
+        <PharmacyProfilePanel
+          initialProfile={pharmacyProfile ?? null}
+          canEdit={canEditProfile}
+        />
+      )}
 
       {tab === "account" && (
         <div className="max-w-lg rounded-2xl border border-border bg-card p-6 shadow-sm">

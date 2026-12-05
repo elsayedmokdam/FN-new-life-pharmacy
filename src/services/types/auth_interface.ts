@@ -6,6 +6,7 @@ import type {
   ThemeMode,
   UserStatus,
 } from "./enums";
+import type { PharmacyProfile } from "./settings_interface";
 
 export interface StaffPermissions {
   // Legacy core flags (100% backward compatible)
@@ -141,6 +142,7 @@ export interface MePayload {
   redirectTo: string;
   branches: BranchSummary[];
   subscription: SubscriptionSummary | null;
+  pharmacyProfile?: PharmacyProfile | null;
 }
 
 export interface LoginSuccessPayload {

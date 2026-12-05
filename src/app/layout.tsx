@@ -14,11 +14,26 @@ import type {
   PublicUser,
   SubscriptionSummary,
 } from "@/services/types/auth_interface";
+import type { PharmacyProfile } from "@/services/types/settings_interface";
 
-export const metadata: Metadata = {
-  title: { default: "Newlife Pharmacy", template: "%s | Newlife Pharmacy" },
-  description: "Multi-Tenant Cloud Pharmacy Management System",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  let brandTitle = "Newlife Pharmacy";
+  try {
+    const token = await getMyToken();
+    if (token && token.role !== "super_admin") {
+      const profileRes = await $SERVICE_REPOSITORY.Settings.getProfile();
+      if (profileRes.ok && profileRes.data.data.displayName) {
+        brandTitle = profileRes.data.data.displayName;
+      }
+    }
+  } catch {
+    /* fallback to global platform title */
+  }
+  return {
+    title: { default: brandTitle, template: `%s | ${brandTitle}` },
+    description: "Multi-Tenant Cloud Pharmacy Management System",
+  };
+}
 
 export default async function RootLayout({
   children,
@@ -28,6 +43,7 @@ export default async function RootLayout({
   let profile: PublicUser | null = null;
   let branches: BranchSummary[] = [];
   let subscription: SubscriptionSummary | null = null;
+  let pharmacyProfile: PharmacyProfile | null = null;
   let unread = 0;
   let currency = "EGP";
   let selectedBranchId = "";
@@ -51,6 +67,10 @@ export default async function RootLayout({
       profile = meRes.data.data.user;
       branches = meRes.data.data.branches ?? [];
       subscription = meRes.data.data.subscription ?? null;
+      pharmacyProfile =
+        profile.role === "super_admin"
+          ? null
+          : (meRes.data.data.pharmacyProfile ?? null);
       selectedBranchId = await getSelectedBranchId(profile.role, branches);
       viewer = {
         id: profile._id,
@@ -80,13 +100,28 @@ export default async function RootLayout({
       sessionExpired = true;
     }
 
-    if (bizRes && bizRes.ok && bizRes.data.data.currency) {
-      currency = bizRes.data.data.currency;
+    if (bizRes && bizRes.ok) {
+      if (bizRes.data.data.currency) currency = bizRes.data.data.currency;
+      if (!pharmacyProfile && token.role !== "super_admin") {
+        pharmacyProfile = {
+          displayName:
+            bizRes.data.data.displayName || bizRes.data.data.businessName,
+          businessName: bizRes.data.data.businessName,
+          businessPhone: bizRes.data.data.businessPhone,
+          primaryPhone: bizRes.data.data.businessPhone,
+          businessAddress: bizRes.data.data.businessAddress,
+          address: bizRes.data.data.businessAddress,
+          receiptHeader: bizRes.data.data.receiptHeader,
+          receiptFooter: bizRes.data.data.receiptFooter,
+          currency: bizRes.data.data.currency,
+          timezone: bizRes.data.data.timezone,
+        };
+      }
     }
   }
 
   const preloadedState = {
-    user: { profile, branches, subscription },
+    user: { profile, branches, subscription, pharmacyProfile },
     ui: {
       privacy: false,
       unreadNotifications: unread,

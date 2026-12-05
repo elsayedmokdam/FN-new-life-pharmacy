@@ -1,7 +1,31 @@
 "use server";
 
 import $SERVICE_REPOSITORY from "../service.repo";
-import type { BusinessSettings, InventorySettings, PlatformSettings, WhatsappSettings } from "../types/settings_interface";
+import type {
+  BusinessSettings,
+  InventorySettings,
+  PlatformSettings,
+  UpdatePharmacyProfilePayload,
+  WhatsappSettings,
+} from "../types/settings_interface";
+
+export async function getPharmacyProfileAction() {
+  return $SERVICE_REPOSITORY.Settings.getProfile();
+}
+
+export async function updatePharmacyProfileAction(
+  payload: UpdatePharmacyProfilePayload,
+) {
+  return $SERVICE_REPOSITORY.Settings.updateProfile(payload);
+}
+
+export async function uploadPharmacyLogoAction(formData: FormData) {
+  return $SERVICE_REPOSITORY.Settings.uploadLogo(formData);
+}
+
+export async function deletePharmacyLogoAction() {
+  return $SERVICE_REPOSITORY.Settings.deleteLogo();
+}
 
 export async function getBusinessSettingsAction() {
   return $SERVICE_REPOSITORY.Settings.getBusiness();

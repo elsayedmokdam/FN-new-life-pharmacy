@@ -103,13 +103,20 @@ const STYLES: Record<string, string> = {
   invoice_payment: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
   manual_adjustment: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
 
-  // Delivery lifecycle & personnel types
+  // Delivery lifecycle, collection statuses & personnel types
   pending_delivery: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
   preparing: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
   out_for_delivery: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/25",
+  delivered: "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/25",
+  returned: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
   delivered_awaiting_collection: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
   returned_awaiting_reconciliation: "bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/25",
   failed: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  pending_collection: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  partially_collected: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  fully_collected: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  reconciliation_required: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  reversal: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
   internal_employee: "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/25",
   external_individual: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
   external_company: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",

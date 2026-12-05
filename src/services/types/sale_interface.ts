@@ -1,5 +1,6 @@
 import type {
   CustomerType,
+  DeliveryCollectionStatus,
   DeliveryStatus,
   PaymentMethod,
   ReturnCondition,
@@ -203,6 +204,13 @@ export interface SaleInvoice {
   status: SaleStatus;
   invoiceType?: SaleInvoiceType;
   deliveryStatus?: DeliveryStatus | null;
+  collectionStatus?: DeliveryCollectionStatus | null;
+  stockDeducted?: boolean;
+  stockDeductedAt?: string | null;
+  dispatchedAt?: string | null;
+  dispatchedBy?: { _id: string; fullName: string } | string | null;
+  returnedValueMinor?: number;
+  settledUnpaidDebtMinor?: number;
   deliveryAssigneeId?: string | null;
   deliveryAssignee?: DeliveryAssigneeSnapshot | null;
   deliveryAddress?: string | null;
@@ -257,6 +265,7 @@ export interface CreateSalePayload {
   transferOverpaymentToCredit?: boolean;
   allowPartialPayment?: boolean;
   invoiceType?: SaleInvoiceType;
+  dispatchNow?: boolean;
   deliveryAssigneeId?: string;
   deliveryAddress?: string;
   deliveryPhone?: string;

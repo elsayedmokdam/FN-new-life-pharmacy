@@ -1,16 +1,68 @@
 import type { LocaleCode, ThemeMode, WhatsappFrequency } from "./enums";
 
-export interface BusinessSettings {
+export interface PharmacySocialLinks {
+  facebook?: string | null;
+  instagram?: string | null;
+  whatsapp?: string | null;
+}
+
+export interface PharmacyProfile {
+  displayName: string;
   businessName: string;
-  businessPhone?: string;
-  businessAddress?: string;
+  commercialName?: string | null;
+  primaryPhone?: string | null;
+  businessPhone?: string | null;
+  alternativePhone?: string | null;
+  email?: string | null;
+  businessEmail?: string | null;
+  address?: string | null;
+  businessAddress?: string | null;
+  taxRegistrationNumber?: string | null;
+  commercialRegistrationNumber?: string | null;
+  website?: string | null;
+  socialLinks?: PharmacySocialLinks;
+  receiptHeader?: string | null;
+  receiptFooter?: string | null;
+  additionalNotes?: string | null;
   currency: string;
   timezone: string;
   weekStartDay?: number;
   defaultLanguage?: LocaleCode;
   defaultTheme?: ThemeMode;
-  receiptHeader?: string;
-  receiptFooter?: string;
+  shiftLateGraceMinutes?: number;
+  logoFileId?: string | null;
+  logoUrl?: string | null;
+  logoUpdatedAt?: string | null;
+}
+
+export interface UpdatePharmacyProfilePayload {
+  displayName: string;
+  commercialName?: string | null;
+  primaryPhone?: string | null;
+  alternativePhone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  taxRegistrationNumber?: string | null;
+  commercialRegistrationNumber?: string | null;
+  website?: string | null;
+  socialLinks?: PharmacySocialLinks;
+  receiptHeader?: string | null;
+  receiptFooter?: string | null;
+  additionalNotes?: string | null;
+}
+
+export interface BusinessSettings {
+  businessName: string;
+  displayName?: string;
+  businessPhone?: string | null;
+  businessAddress?: string | null;
+  currency: string;
+  timezone: string;
+  weekStartDay?: number;
+  defaultLanguage?: LocaleCode;
+  defaultTheme?: ThemeMode;
+  receiptHeader?: string | null;
+  receiptFooter?: string | null;
   shiftLateGraceMinutes?: number;
 }
 

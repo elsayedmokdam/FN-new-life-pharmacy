@@ -24,6 +24,7 @@ import {
   useScrollRestoration,
 } from "@/hooks/usePreservedState";
 import { formatDateTime } from "@/lib/format";
+import { usePharmacyBranding } from "@/hooks/usePharmacyBranding";
 import { useAppSelector } from "@/redux/store/hooks";
 import { getOwnerDashboardAction } from "@/services/actions/dashboard.action";
 import type { OwnerDashboardPayload } from "@/services/types/dashboard_interface";
@@ -34,6 +35,7 @@ export default function OwnerDashboardView({
   initial: OwnerDashboardPayload;
 }) {
   const { t, locale } = useT();
+  const branding = usePharmacyBranding();
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
   useScrollRestoration("owner-dashboard");
 
@@ -78,6 +80,42 @@ export default function OwnerDashboardView({
     <div
       className={`space-y-6 p-4 transition-opacity lg:p-6 ${pending ? "opacity-75" : ""}`}
     >
+      {/* Branded Tenant Welcome Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
+        <div className="flex min-w-0 items-center gap-3.5">
+          {branding.logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={branding.logoUrl}
+              alt={branding.displayName}
+              className="size-12 shrink-0 rounded-xl border border-border bg-white object-contain p-1 shadow-xs"
+            />
+          ) : (
+            <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-main-color/15 text-lg font-extrabold text-main-color">
+              {branding.displayName.slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <div className="min-w-0">
+            <h2 className="truncate text-lg font-bold text-foreground">
+              {branding.displayName}
+            </h2>
+            <p className="truncate text-xs text-muted-foreground">
+              {[
+                branding.commercialName &&
+                branding.commercialName !== branding.displayName
+                  ? branding.commercialName
+                  : null,
+                branding.activeBranch?.name ?? t("app.allBranches"),
+                branding.primaryPhone,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+        </div>
+        <PeriodFilter value={periodVal} onChange={setPeriodVal} />
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="text-xs font-medium text-muted-foreground">
@@ -92,7 +130,6 @@ export default function OwnerDashboardView({
             onRefresh={() => void query.refetch({ force: true })}
           />
         </div>
-        <PeriodFilter value={periodVal} onChange={setPeriodVal} />
       </div>
 
       {/* Primary KPIs */}

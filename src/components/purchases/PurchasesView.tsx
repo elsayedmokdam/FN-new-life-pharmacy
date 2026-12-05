@@ -1664,6 +1664,15 @@ export default function PurchasesView({
                     {t("purchase.viewAttachment")}
                   </a>
                 )}
+                <a
+                  href={`/api/purchases/${detail._id}/pdf?lang=${locale}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-xs font-semibold text-main-color hover:bg-muted"
+                >
+                  <FiExternalLink className="size-3.5" />
+                  PDF
+                </a>
                 <StatusBadge value={detail.status} />
               </div>
             </div>
