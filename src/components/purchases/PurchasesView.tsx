@@ -47,7 +47,20 @@ import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDate, futureISO, todayISO } from "@/lib/format";
 import { compressInvoiceFile } from "@/lib/image-compress";
-import { minorToInput, parseMinor, parseRateBps, percentOf } from "@/lib/money";
+import { formatRate, minorToInput, parseMinor, parseRateBps, percentOf } from "@/lib/money";
+import {
+  getScannerPricingErrorKey,
+  getScannerPricingReadOnlySummary,
+  initScannerPricingState,
+  updateScannerDiscountInput,
+  updateScannerDiscountMode,
+  updateScannerPurchasePrice,
+  updateScannerSellingPrice,
+  validateScannerPricing,
+  type ScannerDiscountMode,
+  type ScannerPricingInputMode,
+  type ScannerPricingState,
+} from "@/lib/scannerPricing";
 import { useAppSelector } from "@/redux/store/hooks";
 import { scanCatalogBarcodeAction } from "@/services/actions/catalog.action";
 import { scanMedicineBarcodeAction } from "@/services/actions/medicines.action";
@@ -101,6 +114,11 @@ interface DraftItem {
   discountPct: string;
   /** Empty string => omit sellingPriceMinor (preserves existing branch selling price!) */
   sellingPriceMajor: string;
+  /** Tracks scanner-sourced items so bidirectional %/EGP discount pricing rules apply strictly to them. */
+  pricingSource?: "barcode_scan" | "manual" | "ocr";
+  pharmacistDiscountInput?: string;
+  pharmacistDiscountMode?: ScannerDiscountMode;
+  pricingInputMode?: ScannerPricingInputMode;
   batchNumber: string;
   expiryDate: string;
   lowConfidence?: boolean;
@@ -374,6 +392,7 @@ export default function PurchasesView({
       notify.error(t("scanner.expiredWarning"));
     }
 
+    const isScannerPriced = hints?.pricingSource === "barcode_scan";
     const transferredPurchaseMajor =
       hints?.purchasePriceMajor?.trim() ||
       (med.defaultPurchasePriceMinor && med.defaultPurchasePriceMinor > 0
@@ -384,6 +403,15 @@ export default function PurchasesView({
       (med.defaultSellingPriceMinor && med.defaultSellingPriceMinor > 0
         ? minorToInput(med.defaultSellingPriceMinor)
         : "");
+    const transferredScannerState = isScannerPriced
+      ? initScannerPricingState({
+          sellingPriceMajor: transferredSellingMajor,
+          purchasePriceMajor: transferredPurchaseMajor,
+          discountInput: hints?.discountInput?.trim() || "",
+          discountMode: hints?.discountMode ?? "percent",
+          activeInput: hints?.activePricingInput ?? "purchase",
+        })
+      : null;
     const masterMeta = {
       brandNameAr: med.brandNameAr,
       manufacturer: med.manufacturer,
@@ -419,9 +447,21 @@ export default function PurchasesView({
         typedQuery: med.brandName,
         quantity: nextItems[existingIdx].quantity + stepQty,
         purchasePriceMajor:
-          transferredPurchaseMajor || nextItems[existingIdx].purchasePriceMajor,
+          transferredScannerState?.purchasePriceMajor ??
+          (transferredPurchaseMajor || nextItems[existingIdx].purchasePriceMajor),
         sellingPriceMajor:
-          transferredSellingMajor || nextItems[existingIdx].sellingPriceMajor,
+          transferredScannerState?.sellingPriceMajor ??
+          (transferredSellingMajor || nextItems[existingIdx].sellingPriceMajor),
+        ...(isScannerPriced && transferredScannerState
+          ? {
+              pricingSource: "barcode_scan" as const,
+              pharmacistDiscountInput: transferredScannerState.discountInput,
+              pharmacistDiscountMode: transferredScannerState.discountMode,
+              pricingInputMode: transferredScannerState.activeInput,
+              discountPct: "0",
+            }
+          : {}),
+        rowError: undefined,
       };
       toastMsg = t("scanner.purchaseQtyIncremented");
     } else {
@@ -440,9 +480,19 @@ export default function PurchasesView({
         typedQuery: med.brandName,
         quantity: stepQty,
         bonusQuantity: 0,
-        purchasePriceMajor: transferredPurchaseMajor,
+        purchasePriceMajor:
+          transferredScannerState?.purchasePriceMajor ?? transferredPurchaseMajor,
         discountPct: "0",
-        sellingPriceMajor: transferredSellingMajor,
+        sellingPriceMajor:
+          transferredScannerState?.sellingPriceMajor ?? transferredSellingMajor,
+        ...(isScannerPriced && transferredScannerState
+          ? {
+              pricingSource: "barcode_scan" as const,
+              pharmacistDiscountInput: transferredScannerState.discountInput,
+              pharmacistDiscountMode: transferredScannerState.discountMode,
+              pricingInputMode: transferredScannerState.activeInput,
+            }
+          : {}),
         batchNumber: incomingBatch || `B-${Date.now().toString().slice(-4)}`,
         expiryDate: incomingExpiry || futureISO(365),
       };
@@ -618,35 +668,77 @@ export default function PurchasesView({
       );
       setOcrWarnings([]);
       setItems(
-        (inv.items ?? []).map((it) => ({
-          medicineId:
-            typeof it.medicineId === "string"
-              ? it.medicineId
-              : it.medicineId._id,
-          medicineLabel:
-            typeof it.medicineId === "object" ? it.medicineId.brandName : "",
-          quantity: it.quantity,
-          bonusQuantity: it.bonusQuantity,
-          purchasePriceMajor: minorToInput(it.unitPurchasePriceMinor),
-          discountPct:
-            it.discountType === "percent"
-              ? (it.discountValue / 100).toFixed(2)
-              : "0",
-          sellingPriceMajor:
+        (inv.items ?? []).map((it) => {
+          const isScannerRow =
+            it.pricingSource === "barcode_scan" ||
+            it.pharmacistDiscountMinor !== undefined ||
+            it.pharmacistDiscountPctBps !== undefined;
+          const sellingMajor =
             it.sellingPriceMinor !== undefined && it.sellingPriceMinor > 0
               ? minorToInput(it.sellingPriceMinor)
-              : "",
-          batchNumber: it.batchNumber,
-          expiryDate: it.expiryDate.slice(0, 10),
-        })),
+              : "";
+          const purchaseMajor = minorToInput(it.unitPurchasePriceMinor);
+          const restoredMode: ScannerDiscountMode =
+            it.pharmacistDiscountType === "amount" ? "amount" : "percent";
+          const discountInput = isScannerRow
+            ? restoredMode === "percent" &&
+              it.pharmacistDiscountPctBps !== undefined
+              ? formatRate(it.pharmacistDiscountPctBps)
+              : minorToInput(
+                  it.pharmacistDiscountMinor ??
+                    Math.max(
+                      0,
+                      (it.sellingPriceMinor ?? 0) - it.unitPurchasePriceMinor,
+                    ),
+                )
+            : undefined;
+          return {
+            medicineId:
+              typeof it.medicineId === "string"
+                ? it.medicineId
+                : it.medicineId._id,
+            medicineLabel:
+              typeof it.medicineId === "object" ? it.medicineId.brandName : "",
+            quantity: it.quantity,
+            bonusQuantity: it.bonusQuantity,
+            purchasePriceMajor: purchaseMajor,
+            discountPct: isScannerRow
+              ? "0"
+              : it.discountType === "percent"
+                ? (it.discountValue / 100).toFixed(2)
+                : "0",
+            sellingPriceMajor: sellingMajor,
+            ...(isScannerRow
+              ? {
+                  pricingSource: "barcode_scan" as const,
+                  pharmacistDiscountInput: discountInput,
+                  pharmacistDiscountMode: restoredMode,
+                  pricingInputMode: "purchase" as const,
+                }
+              : {}),
+            batchNumber: it.batchNumber,
+            expiryDate: it.expiryDate.slice(0, 10),
+          };
+        }),
       );
       setMode("workbench");
     });
   };
 
+  const getRowScannerState = (it: DraftItem): ScannerPricingState => ({
+    sellingPriceMajor: it.sellingPriceMajor,
+    purchasePriceMajor: it.purchasePriceMajor,
+    discountInput: it.pharmacistDiscountInput ?? "",
+    discountMode: it.pharmacistDiscountMode ?? "percent",
+    activeInput: it.pricingInputMode ?? null,
+  });
+
   const calcTotalMinor = items.reduce((acc, it) => {
     const unitMinor = parseMinor(it.purchasePriceMajor) ?? 0;
     const gross = it.quantity * unitMinor;
+    if (it.pricingSource === "barcode_scan") {
+      return acc + gross;
+    }
     const bps = parseRateBps(it.discountPct) ?? 0;
     const disc = percentOf(gross, bps);
     return acc + (gross - disc);
@@ -682,6 +774,20 @@ export default function PurchasesView({
         if (!firstInvalidMessage) firstInvalidMessage = msg;
         return { ...it, rowError: t("medicine.unlinkedHint") };
       }
+      if (it.pricingSource === "barcode_scan") {
+        const check = validateScannerPricing(getRowScannerState(it));
+        if (!check.valid || !check.resolved) {
+          const errKey = getScannerPricingErrorKey(check.errorCode);
+          const reason = errKey ? t(errKey) : t("app.errorGeneric");
+          if (!firstInvalidMessage) {
+            firstInvalidMessage = t("purchase.scannerPricing.rowErrorPrefix", {
+              row: idx + 1,
+              reason,
+            });
+          }
+          return { ...it, rowError: reason };
+        }
+      }
       return it.rowError ? { ...it, rowError: undefined } : it;
     });
 
@@ -692,6 +798,24 @@ export default function PurchasesView({
     }
 
     const mappedItems = items.map((it) => {
+      if (it.pricingSource === "barcode_scan") {
+        const resolved = validateScannerPricing(getRowScannerState(it)).resolved!;
+        return {
+          medicineId: it.medicineId,
+          quantity: Number(it.quantity),
+          bonusQuantity: Number(it.bonusQuantity) || 0,
+          unitPurchasePriceMinor: resolved.unitPurchasePriceMinor,
+          discountType: "percent" as const,
+          discountValue: 0,
+          sellingPriceMinor: resolved.sellingPriceMinor,
+          pharmacistDiscountMinor: resolved.pharmacistDiscountMinor,
+          pharmacistDiscountType: resolved.pharmacistDiscountType,
+          pharmacistDiscountPctBps: resolved.discountPctBps,
+          pricingSource: "barcode_scan" as const,
+          batchNumber: it.batchNumber.trim(),
+          expiryDate: it.expiryDate,
+        };
+      }
       const sellingTrim = it.sellingPriceMajor.trim();
       const sellingMinor = sellingTrim ? parseMinor(sellingTrim) : null;
       return {
@@ -1449,69 +1573,257 @@ export default function PurchasesView({
                         className="num h-9 w-full rounded-xl border border-input bg-background px-2 text-xs"
                       />
                     </div>
-                    <div className="lg:col-span-2">
-                      <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                        {t("purchase.purchasePrice")}
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        inputMode="decimal"
-                        required
-                        placeholder="0.00"
-                        value={it.purchasePriceMajor}
-                        onChange={(e) => {
-                          const next = [...items];
-                          next[idx] = {
-                            ...it,
-                            purchasePriceMajor: e.target.value,
-                          };
-                          setItems(next);
-                        }}
-                        className="num h-9 w-full rounded-xl border border-input bg-background px-2 text-xs"
-                      />
-                    </div>
-                    <div className="lg:col-span-1">
-                      <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                        {t("purchase.discountPct")}
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        inputMode="decimal"
-                        value={it.discountPct}
-                        onChange={(e) => {
-                          const next = [...items];
-                          next[idx] = { ...it, discountPct: e.target.value };
-                          setItems(next);
-                        }}
-                        className="num h-9 w-full rounded-xl border border-input bg-background px-2 text-xs"
-                      />
-                    </div>
-                    <div className="lg:col-span-1">
-                      <label
-                        className="mb-1 block truncate text-[11px] font-semibold text-muted-foreground"
-                        title={t("purchase.sellingPriceHint")}
-                      >
-                        {t("purchase.sellingPrice")}
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        inputMode="decimal"
-                        placeholder="—"
-                        value={it.sellingPriceMajor}
-                        onChange={(e) => {
-                          const next = [...items];
-                          next[idx] = {
-                            ...it,
-                            sellingPriceMajor: e.target.value,
-                          };
-                          setItems(next);
-                        }}
-                        className="num h-9 w-full rounded-xl border border-input bg-background px-2 text-xs"
-                      />
-                    </div>
+                    {it.pricingSource === "barcode_scan" ? (
+                      (() => {
+                        const rowPricing = getRowScannerState(it);
+                        const { discountAmountLabel, discountPctLabel } =
+                          getScannerPricingReadOnlySummary(rowPricing);
+                        const isPurManual =
+                          rowPricing.activeInput === "purchase";
+                        const isDiscManual =
+                          rowPricing.activeInput === "discount";
+                        const isPctMode =
+                          rowPricing.discountMode === "percent";
+                        const applyRowPricing = (
+                          nextPricing: ScannerPricingState,
+                        ) => {
+                          setItems((prev) =>
+                            prev.map((row, rIdx) =>
+                              rIdx === idx
+                                ? {
+                                    ...row,
+                                    sellingPriceMajor:
+                                      nextPricing.sellingPriceMajor,
+                                    purchasePriceMajor:
+                                      nextPricing.purchasePriceMajor,
+                                    pharmacistDiscountInput:
+                                      nextPricing.discountInput,
+                                    pharmacistDiscountMode:
+                                      nextPricing.discountMode,
+                                    pricingInputMode: nextPricing.activeInput,
+                                    discountPct: "0",
+                                    rowError: undefined,
+                                  }
+                                : row,
+                            ),
+                          );
+                        };
+                        return (
+                          <div className="col-span-2 grid grid-cols-3 gap-2 sm:col-span-4 lg:col-span-4">
+                            <div>
+                              <label className="mb-1 block truncate text-[11px] font-semibold text-muted-foreground">
+                                {t("purchase.scannerPricing.sellingPriceRequired")}{" "}
+                                *
+                              </label>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                inputMode="decimal"
+                                data-testid={`row-${idx}-scanner-selling`}
+                                placeholder="0.00"
+                                value={it.sellingPriceMajor}
+                                onChange={(e) =>
+                                  applyRowPricing(
+                                    updateScannerSellingPrice(
+                                      rowPricing,
+                                      e.target.value,
+                                    ),
+                                  )
+                                }
+                                className="num h-9 w-full rounded-xl border border-input bg-background px-2 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 flex items-center justify-between gap-1 text-[11px] font-semibold text-muted-foreground">
+                                <span className="truncate">
+                                  {t("purchase.purchasePrice")}
+                                </span>
+                                {isPurManual ? (
+                                  <span className="shrink-0 rounded bg-main-color/15 px-1 text-[9px] font-bold text-main-color">
+                                    {t("purchase.scannerPricing.enteredBadge")}
+                                  </span>
+                                ) : isDiscManual ? (
+                                  <span className="shrink-0 rounded bg-muted px-1 text-[9px] font-semibold">
+                                    {t("purchase.scannerPricing.autoBadge")}
+                                  </span>
+                                ) : null}
+                              </label>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                inputMode="decimal"
+                                data-testid={`row-${idx}-scanner-purchase`}
+                                placeholder="0.00"
+                                value={it.purchasePriceMajor}
+                                onChange={(e) =>
+                                  applyRowPricing(
+                                    updateScannerPurchasePrice(
+                                      rowPricing,
+                                      e.target.value,
+                                    ),
+                                  )
+                                }
+                                className={`num h-9 w-full rounded-xl border px-2 text-xs ${
+                                  isDiscManual
+                                    ? "border-dashed border-main-color/40 bg-muted/40"
+                                    : isPurManual
+                                      ? "border-main-color bg-background"
+                                      : "border-input bg-background"
+                                }`}
+                              />
+                            </div>
+                            <div>
+                              <div className="mb-1 flex items-center justify-between gap-1 text-[11px] font-semibold text-muted-foreground">
+                                <div className="inline-flex rounded border border-border bg-background p-0.5 text-[9px] font-bold">
+                                  <button
+                                    type="button"
+                                    data-testid={`row-${idx}-scanner-mode-percent`}
+                                    aria-pressed={isPctMode}
+                                    onClick={() =>
+                                      applyRowPricing(
+                                        updateScannerDiscountMode(
+                                          rowPricing,
+                                          "percent",
+                                        ),
+                                      )
+                                    }
+                                    className={`cursor-pointer rounded px-1 ${
+                                      isPctMode
+                                        ? "bg-main-color text-white"
+                                        : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                  >
+                                    %
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`row-${idx}-scanner-mode-amount`}
+                                    aria-pressed={!isPctMode}
+                                    onClick={() =>
+                                      applyRowPricing(
+                                        updateScannerDiscountMode(
+                                          rowPricing,
+                                          "amount",
+                                        ),
+                                      )
+                                    }
+                                    className={`cursor-pointer rounded px-1 ${
+                                      !isPctMode
+                                        ? "bg-main-color text-white"
+                                        : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                  >
+                                    EGP
+                                  </button>
+                                </div>
+                                <span
+                                  data-testid={`row-${idx}-scanner-discount-secondary`}
+                                  className="num shrink-0 truncate rounded bg-main-color/10 px-1 text-[9px] font-bold text-main-color"
+                                  title={
+                                    isPctMode
+                                      ? t("purchase.scannerPricing.discountAmountReadOnly")
+                                      : t("purchase.scannerPricing.discountPctReadOnly")
+                                  }
+                                >
+                                  {isPctMode
+                                    ? discountAmountLabel
+                                    : discountPctLabel}
+                                </span>
+                              </div>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                inputMode="decimal"
+                                data-testid={`row-${idx}-scanner-discount`}
+                                placeholder={isPctMode ? "0.00%" : "0.00"}
+                                value={it.pharmacistDiscountInput ?? ""}
+                                onChange={(e) =>
+                                  applyRowPricing(
+                                    updateScannerDiscountInput(
+                                      rowPricing,
+                                      e.target.value,
+                                    ),
+                                  )
+                                }
+                                className={`num h-9 w-full rounded-xl border px-2 text-xs ${
+                                  isPurManual
+                                    ? "border-dashed border-main-color/40 bg-muted/40"
+                                    : isDiscManual
+                                      ? "border-main-color bg-background"
+                                      : "border-input bg-background"
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <>
+                        <div className="lg:col-span-2">
+                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                            {t("purchase.purchasePrice")}
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            inputMode="decimal"
+                            required
+                            placeholder="0.00"
+                            value={it.purchasePriceMajor}
+                            onChange={(e) => {
+                              const next = [...items];
+                              next[idx] = {
+                                ...it,
+                                purchasePriceMajor: e.target.value,
+                              };
+                              setItems(next);
+                            }}
+                            className="num h-9 w-full rounded-xl border border-input bg-background px-2 text-xs"
+                          />
+                        </div>
+                        <div className="lg:col-span-1">
+                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                            {t("purchase.discountPct")}
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            inputMode="decimal"
+                            value={it.discountPct}
+                            onChange={(e) => {
+                              const next = [...items];
+                              next[idx] = { ...it, discountPct: e.target.value };
+                              setItems(next);
+                            }}
+                            className="num h-9 w-full rounded-xl border border-input bg-background px-2 text-xs"
+                          />
+                        </div>
+                        <div className="lg:col-span-1">
+                          <label
+                            className="mb-1 block truncate text-[11px] font-semibold text-muted-foreground"
+                            title={t("purchase.sellingPriceHint")}
+                          >
+                            {t("purchase.sellingPrice")}
+                          </label>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            inputMode="decimal"
+                            placeholder="—"
+                            value={it.sellingPriceMajor}
+                            onChange={(e) => {
+                              const next = [...items];
+                              next[idx] = {
+                                ...it,
+                                sellingPriceMajor: e.target.value,
+                              };
+                              setItems(next);
+                            }}
+                            className="num h-9 w-full rounded-xl border border-input bg-background px-2 text-xs"
+                          />
+                        </div>
+                      </>
+                    )}
                     <div className="lg:col-span-1">
                       <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
                         {t("purchase.batchNumber")}

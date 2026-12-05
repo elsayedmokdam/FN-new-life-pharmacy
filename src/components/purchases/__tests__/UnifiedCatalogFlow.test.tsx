@@ -251,6 +251,28 @@ describe("Purchase Scanner Confirmation & Data Transfer + Ambiguous Duplicate Ba
     fireEvent.click(screen.getByText("Panadol Extra 24 tabs"));
     expect(confirmBtn).not.toBeDisabled();
 
+    // Selling Price only (90.00) without Purchase Price or Discount MUST be rejected!
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(mockNotifyError).toHaveBeenCalledWith(
+        en["purchase.scannerPricing.errPurchaseOrDiscountRequired"],
+      );
+      expect(mockConfirmLink).not.toHaveBeenCalled();
+    });
+
+    // Mode 1 (%): Default is Percentage (%) mode -> enter 25% -> auto-calculates Purchase Price 67.50 & Discount EGP 22.50!
+    const discountInput = screen.getByTestId("scanner-discount-input");
+    fireEvent.change(discountInput, { target: { value: "25" } });
+    expect(screen.getByTestId("scanner-purchase-price-input")).toHaveValue(
+      "67.50",
+    );
+    expect(
+      screen.getByTestId("scanner-discount-amount-readonly"),
+    ).toHaveTextContent("22.50");
+    expect(
+      screen.getByTestId("scanner-discount-pct-readonly"),
+    ).toHaveTextContent("25.00%");
+
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
@@ -261,19 +283,30 @@ describe("Purchase Scanner Confirmation & Data Transfer + Ambiguous Duplicate Ba
           barcode: "4006381333931",
           isStripBased: true,
           stripsPerPack: 3,
+          pricingSource: "barcode_scan",
+          defaultSellingPriceMinor: 9000,
+          defaultPurchasePriceMinor: 6750,
+          pharmacistDiscountMinor: 2250,
+          pharmacistDiscountType: "percent",
+          pharmacistDiscountPctBps: 2500,
         }),
       );
     });
 
-    // Verify modal closed & purchase row immediately shows populated medicine + strip badge + selling price!
+    // Verify modal closed & purchase row immediately shows populated medicine + strip badge + synchronized % pricing!
     await waitFor(() => {
       expect(screen.getByDisplayValue("Panadol Extra 24 tabs")).toBeInTheDocument();
-      expect(screen.getByDisplayValue("90.00")).toBeInTheDocument();
+      expect(screen.getByTestId("row-0-scanner-selling")).toHaveValue("90.00");
+      expect(screen.getByTestId("row-0-scanner-purchase")).toHaveValue("67.50");
+      expect(screen.getByTestId("row-0-scanner-discount")).toHaveValue("25.00");
+      expect(
+        screen.getByTestId("row-0-scanner-discount-secondary"),
+      ).toHaveTextContent("22.50");
       expect(screen.getByText(/3 strips\/pack · 3 strips total/i)).toBeInTheDocument();
     });
   });
 
-  it("transfers edited fields of an existing scanned medicine into the purchase row and saves real medicineId", async () => {
+  it("transfers edited fields of an existing scanned medicine into the purchase row, supports switching % <-> EGP modes in workbench, and saves valid scanner pricing without double-discounting", async () => {
     mockScanCatalog.mockResolvedValueOnce({
       ok: true,
       data: {
@@ -331,14 +364,31 @@ describe("Purchase Scanner Confirmation & Data Transfer + Ambiguous Duplicate Ba
       },
     });
 
+    mockCreatePurchase.mockResolvedValueOnce({
+      ok: true,
+      data: { data: { _id: "507f1f77bcf86cd7994390ee" } },
+    });
+
     renderWorkbench();
 
     const scanInput = screen.getByPlaceholderText(en["scanner.purchaseScanBar"]);
     fireEvent.change(scanInput, { target: { value: "6221048001112" } });
     fireEvent.keyDown(scanInput, { key: "Enter", code: "Enter" });
 
-    // Review modal opens prefilled with existing medicine
+    // Review modal opens prefilled with existing medicine (Purchase 60.00, Selling 90.00) -> auto-derived 33.33% & 30.00 EGP
     const brandInput = await screen.findByDisplayValue("Old Name 500mg");
+    expect(screen.getByTestId("scanner-discount-input")).toHaveValue("33.33");
+    expect(
+      screen.getByTestId("scanner-discount-amount-readonly"),
+    ).toHaveTextContent("30.00");
+    expect(
+      screen.getByTestId("scanner-discount-pct-readonly"),
+    ).toHaveTextContent("33.33%");
+
+    // Switch selector in modal to Fixed Amount (EGP) -> discount input displays 30.00
+    fireEvent.click(screen.getByTestId("scanner-mode-amount"));
+    expect(screen.getByTestId("scanner-discount-input")).toHaveValue("30.00");
+
     fireEvent.change(brandInput, { target: { value: "Updated Medicine A 30 tabs" } });
 
     const mfgInput = screen.getByDisplayValue("Old Co");
@@ -356,18 +406,89 @@ describe("Purchase Scanner Confirmation & Data Transfer + Ambiguous Duplicate Ba
           manufacturer: "Updated Pharma",
           isStripBased: true,
           stripsPerPack: 3,
+          pricingSource: "barcode_scan",
+          defaultSellingPriceMinor: 9000,
+          defaultPurchasePriceMinor: 6000,
+          pharmacistDiscountMinor: 3000,
+          pharmacistDiscountType: "amount",
+          pharmacistDiscountPctBps: 3333,
         }),
       );
     });
 
-    // Edited values appear immediately on the purchase row without manual re-entry
+    // Edited values appear immediately on the purchase row in EGP mode
     await waitFor(() => {
       expect(
         screen.getByDisplayValue("Updated Medicine A 30 tabs"),
       ).toBeInTheDocument();
       expect(screen.getByText("Updated Pharma")).toBeInTheDocument();
-      expect(screen.getByDisplayValue("60.00")).toBeInTheDocument();
-      expect(screen.getByDisplayValue("90.00")).toBeInTheDocument();
+      expect(screen.getByTestId("row-0-scanner-purchase")).toHaveValue("60.00");
+      expect(screen.getByTestId("row-0-scanner-selling")).toHaveValue("90.00");
+      expect(screen.getByTestId("row-0-scanner-discount")).toHaveValue("30.00");
+      expect(
+        screen.getByTestId("row-0-scanner-discount-secondary"),
+      ).toHaveTextContent("33.33%");
+    });
+
+    // Select supplier
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.change(selects[1], { target: { value: SUPPLIER_ID } });
+
+    // Editing Purchase > Selling on the workbench row blocks saving!
+    fireEvent.change(screen.getByTestId("row-0-scanner-purchase"), {
+      target: { value: "95.00" },
+    });
+    expect(screen.getByTestId("row-0-scanner-discount")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(mockNotifyError).toHaveBeenCalledWith(
+        expect.stringContaining(
+          en["purchase.scannerPricing.errPurchaseExceedsSelling"],
+        ),
+      );
+      expect(mockCreatePurchase).not.toHaveBeenCalled();
+    });
+
+    // Switch workbench row to Fixed Amount (20.00 EGP) -> Selling 90 -> Purchase 70; update Selling to 100 -> Purchase 80 (20.00%)
+    fireEvent.change(screen.getByTestId("row-0-scanner-discount"), {
+      target: { value: "20.00" },
+    });
+    expect(screen.getByTestId("row-0-scanner-purchase")).toHaveValue("70.00");
+
+    fireEvent.change(screen.getByTestId("row-0-scanner-selling"), {
+      target: { value: "100.00" },
+    });
+    expect(screen.getByTestId("row-0-scanner-purchase")).toHaveValue("80.00");
+    expect(
+      screen.getByTestId("row-0-scanner-discount-secondary"),
+    ).toHaveTextContent("20.00%");
+
+    // Switch workbench row to % mode -> converts to 20.00%, enter 25% -> Purchase 75.00, secondary 25.00 EGP
+    fireEvent.click(screen.getByTestId("row-0-scanner-mode-percent"));
+    expect(screen.getByTestId("row-0-scanner-discount")).toHaveValue("20.00");
+    fireEvent.change(screen.getByTestId("row-0-scanner-discount"), {
+      target: { value: "25" },
+    });
+    expect(screen.getByTestId("row-0-scanner-purchase")).toHaveValue("75.00");
+    expect(
+      screen.getByTestId("row-0-scanner-discount-secondary"),
+    ).toHaveTextContent("25.00");
+
+    // Save purchase invoice -> sends consistent minor units + % metadata with discountValue: 0 (no double-discounting!)
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+    await waitFor(() => {
+      expect(mockCreatePurchase).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreatePurchase.mock.calls[0][0].items[0]).toMatchObject({
+      medicineId: EXISTING_MED_ID,
+      sellingPriceMinor: 10000,
+      unitPurchasePriceMinor: 7500,
+      pharmacistDiscountMinor: 2500,
+      pharmacistDiscountType: "percent",
+      pharmacistDiscountPctBps: 2500,
+      pricingSource: "barcode_scan",
+      discountType: "percent",
+      discountValue: 0,
     });
   });
 });

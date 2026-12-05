@@ -62,6 +62,10 @@ export interface ConfirmLinkCatalogPayload {
   packagingType?: PackagingType;
   defaultPurchasePriceMinor?: number;
   defaultSellingPriceMinor?: number;
+  pharmacistDiscountMinor?: number;
+  pharmacistDiscountType?: "percent" | "amount";
+  pharmacistDiscountPctBps?: number;
+  pricingSource?: "barcode_scan" | "ocr_item" | "manual";
   defaultStripSellingPriceMinor?: number | null;
   minStockThreshold?: number;
   barcode?: string;

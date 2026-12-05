@@ -19,11 +19,21 @@ import {
   normalizeDosageFormClient,
   normalizePackagingTypeClient,
 } from "@/lib/dosageForm";
-import { minorToInput, parseMinor } from "@/lib/money";
+import { formatRate, minorToInput, parseMinor } from "@/lib/money";
 import {
   computeStripPriceMinor,
   inferDefaultPackaging,
 } from "@/lib/packaging";
+import {
+  getScannerPricingErrorKey,
+  initScannerPricingState,
+  updateScannerSellingPrice,
+  validateScannerPricing,
+  type ScannerDiscountMode,
+  type ScannerPricingInputMode,
+  type ScannerPricingState,
+} from "@/lib/scannerPricing";
+import ScannerPricingFields from "./ScannerPricingFields";
 import { confirmLinkCatalogMedicineAction } from "@/services/actions/catalog.action";
 import { notify } from "@/services/utils/helpers/alerts";
 import type { ReferenceCatalogEntry } from "@/services/types/catalog_interface";
@@ -37,6 +47,10 @@ import type { OcrCatalogMatch } from "@/services/types/purchase_interface";
 export interface PurchaseTransferHints {
   purchasePriceMajor: string;
   sellingPriceMajor: string;
+  discountInput?: string;
+  discountMode?: ScannerDiscountMode;
+  activePricingInput?: ScannerPricingInputMode;
+  pricingSource?: "barcode_scan" | "ocr_item";
 }
 
 export interface UnifiedReviewRequest {
@@ -180,22 +194,34 @@ function UnifiedMedicineReviewForm({
   const [packagingType, setPackagingType] = useState<PackagingType>(
     initialPkg.packagingType,
   );
-  const [purchasePriceMajor, setPurchasePriceMajor] = useState(
+  const isBarcodeScan = request.source === "barcode_scan";
+  const initialPurchaseMajor =
     request.initialPurchasePriceMajor ||
-      (existingMed?.defaultPurchasePriceMinor &&
-      existingMed.defaultPurchasePriceMinor > 0
-        ? minorToInput(existingMed.defaultPurchasePriceMinor)
-        : ""),
-  );
-  const [sellingPriceMajor, setSellingPriceMajor] = useState(
+    (existingMed?.defaultPurchasePriceMinor &&
+    existingMed.defaultPurchasePriceMinor > 0
+      ? minorToInput(existingMed.defaultPurchasePriceMinor)
+      : "");
+  const initialSellingMajor =
     request.initialSellingPriceMajor ||
-      (existingMed?.defaultSellingPriceMinor &&
-      existingMed.defaultSellingPriceMinor > 0
-        ? minorToInput(existingMed.defaultSellingPriceMinor)
-        : singleMatch?.referencePriceMinor && singleMatch.referencePriceMinor > 0
-          ? minorToInput(singleMatch.referencePriceMinor)
-          : ""),
+    (existingMed?.defaultSellingPriceMinor &&
+    existingMed.defaultSellingPriceMinor > 0
+      ? minorToInput(existingMed.defaultSellingPriceMinor)
+      : singleMatch?.referencePriceMinor && singleMatch.referencePriceMinor > 0
+        ? minorToInput(singleMatch.referencePriceMinor)
+        : "");
+
+  const [purchasePriceMajor, setPurchasePriceMajor] =
+    useState(initialPurchaseMajor);
+  const [sellingPriceMajor, setSellingPriceMajor] =
+    useState(initialSellingMajor);
+  const [scannerPricing, setScannerPricing] = useState<ScannerPricingState>(
+    () =>
+      initScannerPricingState({
+        sellingPriceMajor: initialSellingMajor,
+        purchasePriceMajor: initialPurchaseMajor,
+      }),
   );
+  const [pricingSubmitted, setPricingSubmitted] = useState(false);
   const [stripSellingPriceMajor, setStripSellingPriceMajor] = useState(
     existingMed?.defaultStripSellingPriceMinor &&
       existingMed.defaultStripSellingPriceMinor > 0
@@ -212,11 +238,12 @@ function UnifiedMedicineReviewForm({
     setDosageForm(normalizeDosageFormClient(c.dosageForm) || "Tablet");
     setConcentration(c.strength || "");
     setBarcode(c.barcode || request.barcode || "");
-    setSellingPriceMajor(
+    const nextSelling =
       c.referencePriceMinor && c.referencePriceMinor > 0
         ? minorToInput(c.referencePriceMinor)
-        : request.initialSellingPriceMajor || "",
-    );
+        : request.initialSellingPriceMajor || "";
+    setSellingPriceMajor(nextSelling);
+    setScannerPricing((prev) => updateScannerSellingPrice(prev, nextSelling));
 
     const inferred =
       "isStripBased" in c && typeof c.isStripBased === "boolean"
@@ -245,8 +272,11 @@ function UnifiedMedicineReviewForm({
   const parsedStrips = isStripBased
     ? Math.max(2, parseInt(stripsPerPack, 10) || 2)
     : 1;
-  const previewPackSellMinor = sellingPriceMajor.trim()
-    ? (parseMinor(sellingPriceMajor) ?? 0)
+  const effectiveSellingInput = isBarcodeScan
+    ? scannerPricing.sellingPriceMajor
+    : sellingPriceMajor;
+  const previewPackSellMinor = effectiveSellingInput.trim()
+    ? (parseMinor(effectiveSellingInput) ?? 0)
     : 0;
   const previewStripSellMinor = isStripBased
     ? computeStripPriceMinor(
@@ -273,15 +303,40 @@ function UnifiedMedicineReviewForm({
       return;
     }
 
+    const scannerValidation = isBarcodeScan
+      ? validateScannerPricing(scannerPricing)
+      : null;
+    if (isBarcodeScan && (!scannerValidation?.valid || !scannerValidation.resolved)) {
+      setPricingSubmitted(true);
+      const errKey = getScannerPricingErrorKey(
+        scannerValidation?.errorCode ?? null,
+      );
+      notify.error(errKey ? t(errKey) : t("app.errorGeneric"));
+      return;
+    }
+
     void singleFlight.run("confirm-link-medicine", () =>
       new Promise<void>((resolve) => {
         startTransition(async () => {
           try {
-            const sellingMinor = sellingPriceMajor.trim()
-              ? (parseMinor(sellingPriceMajor) ?? 0)
+            const sellingMinor = isBarcodeScan
+              ? scannerValidation!.resolved!.sellingPriceMinor
+              : sellingPriceMajor.trim()
+                ? (parseMinor(sellingPriceMajor) ?? 0)
+                : undefined;
+            const purchaseMinor = isBarcodeScan
+              ? scannerValidation!.resolved!.unitPurchasePriceMinor
+              : purchasePriceMajor.trim()
+                ? (parseMinor(purchasePriceMajor) ?? 0)
+                : undefined;
+            const pharmacistDiscountMinor = isBarcodeScan
+              ? scannerValidation!.resolved!.pharmacistDiscountMinor
               : undefined;
-            const purchaseMinor = purchasePriceMajor.trim()
-              ? (parseMinor(purchasePriceMajor) ?? 0)
+            const pharmacistDiscountType = isBarcodeScan
+              ? scannerValidation!.resolved!.pharmacistDiscountType
+              : undefined;
+            const pharmacistDiscountPctBps = isBarcodeScan
+              ? scannerValidation!.resolved!.discountPctBps
               : undefined;
             const stripSellMinor =
               isStripBased && stripSellingPriceMajor.trim()
@@ -305,6 +360,14 @@ function UnifiedMedicineReviewForm({
               packagingType,
               defaultPurchasePriceMinor: purchaseMinor,
               defaultSellingPriceMinor: sellingMinor,
+              ...(isBarcodeScan
+                ? {
+                    pricingSource: "barcode_scan" as const,
+                    pharmacistDiscountMinor,
+                    pharmacistDiscountType,
+                    pharmacistDiscountPctBps,
+                  }
+                : {}),
               defaultStripSellingPriceMinor: stripSellMinor,
               barcode: barcode.trim() || undefined,
             });
@@ -318,10 +381,28 @@ function UnifiedMedicineReviewForm({
                 ? t("catalog.confirmedCreated")
                 : t("catalog.confirmedLinked"),
             );
-            onConfirmed(medicine, request, {
-              purchasePriceMajor: purchasePriceMajor.trim(),
-              sellingPriceMajor: sellingPriceMajor.trim(),
-            });
+            if (isBarcodeScan && scannerValidation?.resolved) {
+              const resolved = scannerValidation.resolved;
+              onConfirmed(medicine, request, {
+                purchasePriceMajor: minorToInput(
+                  resolved.unitPurchasePriceMinor,
+                ),
+                sellingPriceMajor: minorToInput(resolved.sellingPriceMinor),
+                discountInput:
+                  scannerPricing.discountMode === "percent"
+                    ? formatRate(resolved.discountPctBps)
+                    : minorToInput(resolved.pharmacistDiscountMinor),
+                discountMode: scannerPricing.discountMode,
+                activePricingInput: scannerPricing.activeInput ?? "purchase",
+                pricingSource: "barcode_scan",
+              });
+            } else {
+              onConfirmed(medicine, request, {
+                purchasePriceMajor: purchasePriceMajor.trim(),
+                sellingPriceMajor: sellingPriceMajor.trim(),
+                pricingSource: "ocr_item",
+              });
+            }
             onClose();
           } finally {
             resolve();
@@ -648,47 +729,67 @@ function UnifiedMedicineReviewForm({
         )}
       </div>
 
-      {/* Purchase & Selling Price Transfer Hints */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div>
-          <label className="mb-1 block text-xs font-semibold">
-            {t("purchase.purchasePrice")} ({t("packaging.perPack")})
-          </label>
-          <input
-            type="text"
-            dir="ltr"
-            inputMode="decimal"
-            placeholder="0.00"
-            value={purchasePriceMajor}
-            onChange={(e) => setPurchasePriceMajor(e.target.value)}
-            className="num h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
+      {/* Purchase & Selling Price Section */}
+      {isBarcodeScan ? (
+        <div className="space-y-3">
+          <ScannerPricingFields
+            value={scannerPricing}
+            onChange={setScannerPricing}
+            showErrors={pricingSubmitted}
           />
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              {t("medicine.genericName")}
+            </label>
+            <input
+              value={genericName}
+              onChange={(e) => setGenericName(e.target.value)}
+              className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
+            />
+          </div>
         </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold">
-            {t("purchase.sellingPrice")} ({t("packaging.perPack")})
-          </label>
-          <input
-            type="text"
-            dir="ltr"
-            inputMode="decimal"
-            placeholder="0.00"
-            value={sellingPriceMajor}
-            onChange={(e) => setSellingPriceMajor(e.target.value)}
-            className="num h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
-          />
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              {t("purchase.purchasePrice")} ({t("packaging.perPack")})
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={purchasePriceMajor}
+              onChange={(e) => setPurchasePriceMajor(e.target.value)}
+              className="num h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              {t("purchase.sellingPrice")} ({t("packaging.perPack")})
+            </label>
+            <input
+              type="text"
+              dir="ltr"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={sellingPriceMajor}
+              onChange={(e) => setSellingPriceMajor(e.target.value)}
+              className="num h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">
+              {t("medicine.genericName")}
+            </label>
+            <input
+              value={genericName}
+              onChange={(e) => setGenericName(e.target.value)}
+              className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
+            />
+          </div>
         </div>
-        <div>
-          <label className="mb-1 block text-xs font-semibold">
-            {t("medicine.genericName")}
-          </label>
-          <input
-            value={genericName}
-            onChange={(e) => setGenericName(e.target.value)}
-            className="h-9 w-full rounded-xl border border-input bg-background px-3 text-xs outline-none focus:border-ring"
-          />
-        </div>
-      </div>
+      )}
 
       <p className="text-[11px] text-muted-foreground">
         {t("catalog.noStockIncreaseNote")}

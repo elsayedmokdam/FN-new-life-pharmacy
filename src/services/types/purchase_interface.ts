@@ -12,6 +12,10 @@ export interface PurchaseItemInput {
   discountType?: DiscountType;
   discountValue?: number;
   sellingPriceMinor?: number;
+  pharmacistDiscountMinor?: number;
+  pharmacistDiscountType?: DiscountType;
+  pharmacistDiscountPctBps?: number;
+  pricingSource?: "barcode_scan" | "manual" | "ocr";
   batchNumber: string;
   expiryDate: string;
 }
@@ -37,6 +41,10 @@ export interface PurchaseInvoiceItem {
   lineNetTotalMinor: number;
   effectiveUnitCostMinor: number;
   sellingPriceMinor?: number;
+  pharmacistDiscountMinor?: number;
+  pharmacistDiscountType?: DiscountType;
+  pharmacistDiscountPctBps?: number;
+  pricingSource?: "barcode_scan" | "manual" | "ocr";
   batchNumber: string;
   expiryDate: string;
 }
