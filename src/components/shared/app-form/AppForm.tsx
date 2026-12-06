@@ -9,12 +9,16 @@ import { FaArrowRight } from "react-icons/fa6";
 import { FieldLabel, FieldError } from "@/components/ui/field";
 import { AppFormProps } from "./app_form.interface";
 import AppButton from "../app-button/AppButton";
+import DraftRecoveryBanner from "../draft/DraftRecoveryBanner";
+import DraftStatusBadge from "../draft/DraftStatusBadge";
+import { useAutoSaveDraft } from "@/hooks/useAutoSaveDraft";
 import { cn } from "@/lib/utils";
 
 export interface AppFormRef {
   submit: (cb: (data: any) => void) => void;
   getValues: () => any;
   reset: (values?: any) => void;
+  clearDraft: () => void;
   isValid: boolean;
 }
 
@@ -34,6 +38,7 @@ const AppForm = forwardRef<AppFormRef, AppFormProps>(
       resetButton = false,
       formClassName = "space-y-4",
       layoutClassName = "",
+      draft,
       children,
     },
     ref,
@@ -49,11 +54,28 @@ const AppForm = forwardRef<AppFormRef, AppFormProps>(
       getValues,
       reset,
       watch,
-      formState: { isSubmitting, isValid },
+      formState: { isSubmitting, isValid, isDirty },
     } = useForm({
       defaultValues,
       mode: "all",
       resolver,
+    });
+
+    const values = watch();
+
+    const draftCtrl = useAutoSaveDraft({
+      formType: draft?.formType ?? "appform",
+      draftId: draft?.draftId ?? "new",
+      branchId: draft?.branchId ?? null,
+      data: values,
+      isDirty: Boolean(draft && isDirty),
+      enabled: Boolean(draft && draft.enabled !== false),
+      schemaVersion: draft?.schemaVersion ?? 1,
+      onRestore: (restored) => {
+        if (restored && typeof restored === "object") {
+          reset({ ...(defaultValues ?? {}), ...(restored as Record<string, any>) });
+        }
+      },
     });
 
     // Expose functions to parent and it is mean that anyone use the ref can call them
@@ -61,10 +83,17 @@ const AppForm = forwardRef<AppFormRef, AppFormProps>(
       submit: (cb) => handleSubmit(cb)(),
       getValues,
       reset,
+      clearDraft: () => draftCtrl.clearDraftOnSuccess(),
       isValid,
     }));
 
-    const values = watch();
+    const handleFormSubmit = async (formData: any) => {
+      const outcome = await onSubmit(formData);
+      // Clear draft ONLY when handler explicitly returns `true` confirming backend success
+      if (draft && outcome === true) {
+        draftCtrl.clearDraftOnSuccess();
+      }
+    };
 
     const visibleFields = useMemo(() => {
       return (
@@ -75,7 +104,15 @@ const AppForm = forwardRef<AppFormRef, AppFormProps>(
     }, [fields, values]);
 
     return (
-      <form onSubmit={handleSubmit(onSubmit)} className={formClassName}>
+      <form onSubmit={handleSubmit(handleFormSubmit)} className={formClassName}>
+        {draft && draft.enabled !== false && (
+          <div className="space-y-2">
+            <DraftRecoveryBanner draft={draftCtrl} />
+            <div className="flex justify-end">
+              <DraftStatusBadge status={draftCtrl.status} />
+            </div>
+          </div>
+        )}
         {/* Fields */}
         <div className={cn("min-w-0", layoutClassName)}>
           {visibleFields.map((fieldItem) => {

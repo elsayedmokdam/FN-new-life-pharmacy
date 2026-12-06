@@ -1,5 +1,6 @@
 import type {
   DiscountType,
+  MedicineDiscountRank,
   PurchaseSource,
   PurchaseStatus,
 } from "./enums";
@@ -16,6 +17,8 @@ export interface PurchaseItemInput {
   pharmacistDiscountType?: DiscountType;
   pharmacistDiscountPctBps?: number;
   pricingSource?: "barcode_scan" | "manual" | "ocr";
+  effectiveDiscountPctBps?: number | null; // owner-only
+  purchaseDiscountRank?: MedicineDiscountRank | null; // owner-only
   batchNumber: string;
   expiryDate: string;
 }
@@ -45,6 +48,8 @@ export interface PurchaseInvoiceItem {
   pharmacistDiscountType?: DiscountType;
   pharmacistDiscountPctBps?: number;
   pricingSource?: "barcode_scan" | "manual" | "ocr";
+  effectiveDiscountPctBps?: number | null; // owner-only
+  purchaseDiscountRank?: MedicineDiscountRank | null; // owner-only
   batchNumber: string;
   expiryDate: string;
 }

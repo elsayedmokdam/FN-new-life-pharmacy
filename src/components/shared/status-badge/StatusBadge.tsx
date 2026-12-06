@@ -140,6 +140,29 @@ const STYLES: Record<string, string> = {
     "bg-muted text-muted-foreground border-border",
   no_demand:
     "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
+
+  // Upgrade requests, support tickets, announcements & feedback
+  contacted:
+    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  negotiating:
+    "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/25",
+  in_progress:
+    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  waiting_for_owner:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  low: "bg-muted text-muted-foreground border-border",
+  high: "bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/25",
+  urgent: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  important:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  published:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  under_review:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  planned:
+    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  implemented:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
 };
 
 export default function StatusBadge({

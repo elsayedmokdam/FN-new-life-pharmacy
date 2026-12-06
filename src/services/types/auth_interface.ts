@@ -30,6 +30,7 @@ export interface StaffPermissions {
   // Sales & POS
   canAccessPos?: boolean;
   canCreateSales?: boolean;
+  canUseAiPrescriptionScanner?: boolean;
   canRecordMultiMethodPayments?: boolean;
   canApproveDiscounts?: boolean;
   canApproveReturns?: boolean;
@@ -127,6 +128,8 @@ export interface SubscriptionFeatures {
   ocr: boolean;
   whatsapp: boolean;
   multiBranchAnalytics: boolean;
+  aiPrescriptionScanner?: boolean;
+  medicineProfitabilityAnalytics?: boolean;
 }
 
 export interface SubscriptionSummary {
@@ -135,6 +138,8 @@ export interface SubscriptionSummary {
   expiresAt: string;
   graceEndsAt?: string;
   features?: SubscriptionFeatures;
+  monthlyPrescriptionAiQuota?: number;
+  prescriptionAiUsedThisMonth?: number;
 }
 
 export interface MePayload {

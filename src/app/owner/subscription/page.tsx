@@ -10,21 +10,31 @@ export const metadata: Metadata = { title: "My Subscription" };
 
 export default async function MySubscriptionPage() {
   const { t } = await getT();
-  const res = await $SERVICE_REPOSITORY.Subscriptions.getMySubscription();
+  const [res, plansRes, reqsRes] = await Promise.all([
+    $SERVICE_REPOSITORY.Subscriptions.getMySubscription(),
+    $SERVICE_REPOSITORY.Subscriptions.getPlans({ status: "active" }),
+    $SERVICE_REPOSITORY.UpgradeRequests.listMy({ page: 1, limit: 20 }),
+  ]);
 
   return (
     <div>
       <PageHeader
         icon={<FiCreditCard className="size-5" />}
         title={t("subscription.myTitle")}
-        // subtitle={t("app.cashOnlyBadge")}
       />
       {!res.ok ? (
         <div className="p-6">
           <ApiError error={res.error} />
         </div>
       ) : (
-        <MySubscriptionView data={res.data.data} />
+        <MySubscriptionView
+          data={res.data.data}
+          availablePlans={plansRes.ok ? plansRes.data.data : []}
+          initialUpgradeRequests={reqsRes.ok ? reqsRes.data.data.data : []}
+          initialActiveRequest={
+            reqsRes.ok ? reqsRes.data.data.activeRequest ?? null : null
+          }
+        />
       )}
     </div>
   );

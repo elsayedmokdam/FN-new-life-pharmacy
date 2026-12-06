@@ -31,6 +31,14 @@ export interface FormField {
   wrapperClassName?: string;
 }
 
+export interface AppFormDraftConfig {
+  formType: string;
+  draftId?: string;
+  branchId?: string | null;
+  enabled?: boolean;
+  schemaVersion?: number;
+}
+
 export interface AppFormProps<T extends FieldValues = any> {
   /** Fields configuration */
   fields: FormField[];
@@ -38,8 +46,11 @@ export interface AppFormProps<T extends FieldValues = any> {
   /** Components map (input, textarea, select) */
   components: Partial<Record<FieldType, React.ComponentType<any>>>;
 
-  /** Submit handler */
-  onSubmit: (data: T) => Promise<void> | void;
+  /** Submit handler. Return `true` after confirmed backend success to clear the auto-saved draft. */
+  onSubmit: (data: T) => Promise<boolean | void> | boolean | void;
+
+  /** Optional smart auto-save & recovery configuration */
+  draft?: AppFormDraftConfig;
 
   /** Buttons */
   buttonText?: string;

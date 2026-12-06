@@ -5,12 +5,16 @@ import ApiError from "@/components/shared/api-error/ApiError";
 import SettingsView from "@/components/settings/SettingsView";
 import $SERVICE_REPOSITORY from "@/services/service.repo";
 import { getT } from "@/i18n/server";
+import type { AdminPlatformContact } from "@/services/types/settings_interface";
 
 export const metadata: Metadata = { title: "Platform Settings" };
 
 export default async function AdminSettingsPage() {
   const { t } = await getT();
-  const res = await $SERVICE_REPOSITORY.Settings.getPlatform();
+  const [res, contactRes] = await Promise.all([
+    $SERVICE_REPOSITORY.Settings.getPlatform(),
+    $SERVICE_REPOSITORY.Settings.getPlatformContact(),
+  ]);
 
   return (
     <div>
@@ -23,7 +27,15 @@ export default async function AdminSettingsPage() {
           <ApiError error={res.error} />
         </div>
       ) : (
-        <SettingsView role="super_admin" platform={res.data.data} />
+        <SettingsView
+          role="super_admin"
+          platform={res.data.data}
+          platformContact={
+            contactRes.ok
+              ? (contactRes.data.data as AdminPlatformContact)
+              : null
+          }
+        />
       )}
     </div>
   );

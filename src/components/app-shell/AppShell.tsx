@@ -21,9 +21,11 @@ import {
   FiGlobe,
   FiHome,
   FiLayers,
+  FiLifeBuoy,
   FiLogOut,
   FiMapPin,
   FiMenu,
+  FiMessageSquare,
   FiPackage,
   FiPlusSquare,
   FiSearch,
@@ -34,6 +36,7 @@ import {
   FiUser,
   FiUserCheck,
   FiUsers,
+  FiVolume2,
   FiX,
 } from "react-icons/fi";
 import ThemeToggle from "../theme/ThemeToggle";
@@ -180,6 +183,21 @@ export default function AppShell({
             icon: FiPackage,
           },
           {
+            href: "/admin/support",
+            label: t("nav.supportTickets"),
+            icon: FiLifeBuoy,
+          },
+          {
+            href: "/admin/announcements",
+            label: t("nav.announcements"),
+            icon: FiVolume2,
+          },
+          {
+            href: "/admin/feedback",
+            label: t("nav.feedback"),
+            icon: FiMessageSquare,
+          },
+          {
             href: "/admin/audit-logs",
             label: t("nav.auditLogs"),
             icon: FiActivity,
@@ -272,6 +290,11 @@ export default function AppShell({
               href: "/owner/subscription",
               label: t("nav.mySubscription"),
               icon: FiCreditCard,
+            },
+            {
+              href: "/owner/support",
+              label: t("nav.helpSupport"),
+              icon: FiLifeBuoy,
             },
             {
               href: "/notifications",

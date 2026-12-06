@@ -17,6 +17,7 @@ export interface SubscriptionPlan {
   maxBranches: number;
   maxStaff: number;
   monthlyOcrQuota: number;
+  monthlyPrescriptionAiQuota?: number;
   monthlyWhatsappQuota: number;
   features: SubscriptionFeatures;
   status: SubscriptionPlanStatus;
@@ -33,6 +34,7 @@ export interface CreatePlanPayload {
   maxBranches: number;
   maxStaff: number;
   monthlyOcrQuota?: number;
+  monthlyPrescriptionAiQuota?: number;
   monthlyWhatsappQuota?: number;
   features?: Partial<SubscriptionFeatures>;
 }
@@ -45,9 +47,20 @@ export interface UpdatePlanPayload {
   maxBranches?: number;
   maxStaff?: number;
   monthlyOcrQuota?: number;
+  monthlyPrescriptionAiQuota?: number;
   monthlyWhatsappQuota?: number;
   features?: Partial<SubscriptionFeatures>;
   status?: SubscriptionPlanStatus;
+}
+
+export interface SyncPlanSubscribersResult {
+  planId: string;
+  planCode: string;
+  planName: string;
+  syncedFeatures: SubscriptionFeatures;
+  monthlyPrescriptionAiQuota: number;
+  matchedCount: number;
+  affectedSubscriptionsCount: number;
 }
 
 export interface SubscriptionRecord {
@@ -71,6 +84,7 @@ export interface SubscriptionRecord {
     maxBranches?: number;
     maxStaff?: number;
     monthlyOcrQuota?: number;
+    monthlyPrescriptionAiQuota?: number;
     monthlyWhatsappQuota?: number;
     features?: SubscriptionFeatures;
   };
@@ -110,6 +124,8 @@ export interface MySubscriptionPayload {
     maxStaff: number;
     ocrUsedThisMonth: number;
     monthlyOcrQuota: number;
+    prescriptionAiUsedThisMonth?: number;
+    monthlyPrescriptionAiQuota?: number;
     whatsappUsedThisMonth: number;
     monthlyWhatsappQuota: number;
   };

@@ -15,6 +15,7 @@ import { useT } from "@/i18n/LocaleProvider";
 import { useAppDispatch, useAppSelector } from "@/redux/store/hooks";
 import { setPharmacyProfile } from "@/redux/store/slices/userSlice";
 import PharmacyProfilePanel from "./PharmacyProfilePanel";
+import PlatformContactSettingsPanel from "./PlatformContactSettingsPanel";
 import { formatRate, parseRateBps } from "@/lib/money";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
 import { setLocaleAction } from "@/services/actions/locale.action";
@@ -33,6 +34,7 @@ import {
 import { notify } from "@/services/utils/helpers/alerts";
 import type { RoleType } from "@/services/types/enums";
 import type {
+  AdminPlatformContact,
   BusinessSettings,
   InventorySettings,
   PharmacyProfile,
@@ -54,6 +56,7 @@ export default function SettingsView({
   inventory,
   whatsapp,
   platform,
+  platformContact,
 }: {
   role: RoleType;
   pharmacyProfile?: PharmacyProfile | null;
@@ -61,6 +64,7 @@ export default function SettingsView({
   inventory?: InventorySettings | null;
   whatsapp?: WhatsappSettings | null;
   platform?: PlatformSettings | null;
+  platformContact?: AdminPlatformContact | null;
 }) {
   const { t, locale } = useT();
   const { theme, setTheme } = useTheme();
@@ -80,6 +84,7 @@ export default function SettingsView({
     | "business"
     | "inventory"
     | "platform"
+    | "platformContact"
   >(isSuperAdmin ? "platform" : "profile");
   const [pending, startTransition] = useTransition();
 
@@ -215,7 +220,13 @@ export default function SettingsView({
 
   const tabs: Array<{ value: typeof tab; label: string }> = [
     ...(isSuperAdmin
-      ? [{ value: "platform" as const, label: t("settings.platform") }]
+      ? [
+          { value: "platform" as const, label: t("settings.platform") },
+          {
+            value: "platformContact" as const,
+            label: t("platformContact.tabLabel"),
+          },
+        ]
       : [{ value: "profile" as const, label: t("settings.pharmacyProfile") }]),
     { value: "account", label: t("settings.account") },
     { value: "appearance", label: t("settings.appearance") },
@@ -744,6 +755,10 @@ export default function SettingsView({
             ]}
           />
         </div>
+      )}
+
+      {tab === "platformContact" && isSuperAdmin && platformContact && (
+        <PlatformContactSettingsPanel initial={platformContact} />
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import type {
   BatchStatus,
+  MedicineDiscountRank,
   StockAdjustmentType,
   StockMovementType,
   StockStatus,
@@ -33,6 +34,8 @@ export interface StockRow {
   stripSellingPriceMinor?: number;
   weightedAvgCostMinor?: number; // stripped for staff
   inventoryValueMinor?: number; // stripped for staff
+  activeWeightedDiscountPctBps?: number | null; // owner-only
+  activeDiscountRank?: MedicineDiscountRank | null; // owner-only
   nearestExpiryDate?: string | null;
   lastSoldAt?: string | null;
   minStockThreshold?: number;
@@ -58,6 +61,9 @@ export interface BatchRow {
   stripsPerPack?: number;
   effectiveUnitCostMinor?: number; // stripped for staff
   remainingValueMinor?: number; // stripped for staff
+  sellingPriceSnapshotMinor?: number | null; // owner-only
+  purchaseDiscountPctBps?: number | null; // owner-only
+  purchaseDiscountRank?: MedicineDiscountRank | null; // owner-only
   status: BatchStatus;
   daysUntilExpiry?: number;
 }

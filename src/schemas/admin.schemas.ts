@@ -49,10 +49,13 @@ export const planSchema = (t: TFn, mode: "create" | "edit" = "create") =>
     maxBranches: positiveIntStringRule(t),
     maxStaff: positiveIntStringRule(t),
     monthlyOcrQuota: nonNegIntStringRule(t),
+    monthlyPrescriptionAiQuota: nonNegIntStringRule(t),
     monthlyWhatsappQuota: nonNegIntStringRule(t),
     featureOcr: z.boolean().optional(),
     featureWhatsapp: z.boolean().optional(),
     featureMultiBranch: z.boolean().optional(),
+    featureAiPrescriptionScanner: z.boolean().optional(),
+    featureMedicineProfitabilityAnalytics: z.boolean().optional(),
     status: z.enum(["active", "archived"]).optional(),
   });
 

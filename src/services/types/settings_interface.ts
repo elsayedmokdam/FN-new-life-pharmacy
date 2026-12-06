@@ -116,3 +116,116 @@ export interface WhatsappSettings {
   whatsappInventoryAlertsEnabled: boolean;
   whatsappSubscriptionAlertsEnabled?: boolean;
 }
+
+export interface PlatformContactPhoneChannel {
+  value: string;
+  normalized: string | null;
+  href: string | null;
+}
+
+export interface PlatformContactWhatsappChannel {
+  value: string;
+  digits: string;
+  defaultMessage?: string | null;
+  defaultMessageAr?: string | null;
+  href: string | null;
+  hrefAr: string | null;
+}
+
+export interface PlatformContactEmailChannel {
+  value: string;
+  href: string | null;
+}
+
+export interface PlatformContactDepartmentChannel {
+  name?: string | null;
+  phone?: string | null;
+  phoneHref?: string | null;
+  email?: string | null;
+  emailHref?: string | null;
+  whatsapp?: string | null;
+  whatsappDigits?: string | null;
+  whatsappHref?: string | null;
+}
+
+export interface PlatformContactUrlChannel {
+  value: string;
+  href: string;
+}
+
+export interface PublicPlatformContact {
+  platformDisplayName?: string | null;
+  platformDisplayNameAr?: string | null;
+  workingHours?: string | null;
+  workingHoursAr?: string | null;
+  availabilityMessage?: string | null;
+  availabilityMessageAr?: string | null;
+  welcomeMessage?: string | null;
+  welcomeMessageAr?: string | null;
+  showOnSignInPage: boolean;
+  hasAnyChannel: boolean;
+  channels: {
+    primaryPhone?: PlatformContactPhoneChannel;
+    secondaryPhone?: PlatformContactPhoneChannel;
+    whatsapp?: PlatformContactWhatsappChannel;
+    supportEmail?: PlatformContactEmailChannel;
+    sales?: PlatformContactDepartmentChannel;
+    technicalSupport?: PlatformContactDepartmentChannel;
+    website?: PlatformContactUrlChannel;
+    supportUrl?: PlatformContactUrlChannel;
+  };
+}
+
+export interface AdminPlatformContact {
+  platformDisplayName?: string | null;
+  platformDisplayNameAr?: string | null;
+  primaryPhone?: string | null;
+  primaryPhoneNormalized?: string | null;
+  primaryPhoneEnabled: boolean;
+  secondaryPhone?: string | null;
+  secondaryPhoneNormalized?: string | null;
+  secondaryPhoneEnabled: boolean;
+  whatsappNumber?: string | null;
+  whatsappDigits?: string | null;
+  whatsappEnabled: boolean;
+  whatsappDefaultMessage?: string | null;
+  whatsappDefaultMessageAr?: string | null;
+  supportEmail?: string | null;
+  supportEmailEnabled: boolean;
+  salesContactName?: string | null;
+  salesPhone?: string | null;
+  salesEmail?: string | null;
+  salesWhatsapp?: string | null;
+  salesWhatsappDigits?: string | null;
+  salesContactEnabled: boolean;
+  technicalSupportName?: string | null;
+  technicalSupportPhone?: string | null;
+  technicalSupportEmail?: string | null;
+  technicalSupportWhatsapp?: string | null;
+  technicalSupportWhatsappDigits?: string | null;
+  technicalSupportEnabled: boolean;
+  workingHours?: string | null;
+  workingHoursAr?: string | null;
+  availabilityMessage?: string | null;
+  availabilityMessageAr?: string | null;
+  websiteUrl?: string | null;
+  websiteUrlEnabled: boolean;
+  supportUrl?: string | null;
+  supportUrlEnabled: boolean;
+  welcomeMessage?: string | null;
+  welcomeMessageAr?: string | null;
+  showOnSignInPage: boolean;
+  publicPreview?: PublicPlatformContact;
+}
+
+export type UpdatePlatformContactPayload = Partial<
+  Omit<
+    AdminPlatformContact,
+    | "primaryPhoneNormalized"
+    | "secondaryPhoneNormalized"
+    | "whatsappDigits"
+    | "salesWhatsappDigits"
+    | "technicalSupportWhatsappDigits"
+    | "publicPreview"
+  >
+>;

@@ -25,7 +25,7 @@ export default async function OwnerPosPage() {
       <PageHeader
         icon={<FiFileText className="size-5" />}
         title={t("pos.title")}
-        subtitle={t("pos.subtitle")}
+        // subtitle={t("pos.subtitle")}
       />
       <PosView
         initialShift={shiftRes && shiftRes.ok ? shiftRes.data.data : null}

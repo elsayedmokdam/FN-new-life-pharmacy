@@ -28,6 +28,7 @@ import UnifiedMedicineReviewModal, {
 import SearchInput from "@/components/shared/search-input/SearchInput";
 import FilterSelect from "@/components/shared/filter-select/FilterSelect";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
+import MedicineRankBadge from "@/components/shared/medicine-rank-badge/MedicineRankBadge";
 import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
@@ -39,7 +40,12 @@ import GS1DataPreview from "@/components/shared/barcode-scanner/GS1DataPreview";
 import UnknownBarcodeDialog from "@/components/shared/barcode-scanner/UnknownBarcodeDialog";
 import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
+import AIProcessingOverlay from "@/components/shared/ai-processing/AIProcessingOverlay";
+import DraftRecoveryBanner from "@/components/shared/draft/DraftRecoveryBanner";
+import DraftStatusBadge from "@/components/shared/draft/DraftStatusBadge";
 import { useT } from "@/i18n/LocaleProvider";
+import { useAiProcessing } from "@/hooks/useAiProcessing";
+import { useAutoSaveDraft } from "@/hooks/useAutoSaveDraft";
 import { useCachedQuery } from "@/hooks/useCachedQuery";
 import { usePreservedState, useScrollRestoration } from "@/hooks/usePreservedState";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
@@ -190,6 +196,8 @@ export default function PurchasesView({
   const [pending, startTransition] = useTransition();
   const singleFlight = useSingleFlight();
   const purchaseTxGuard = useTransactionGuard("purchase");
+  const ocrAi = useAiProcessing("purchase_ocr");
+  const lastOcrFileRef = useRef<File | null>(null);
   const [ocrLoading, setOcrLoading] = useState(false);
 
   const [detail, setDetail] = useState<PurchaseInvoice | null>(null);
@@ -244,6 +252,55 @@ export default function PurchasesView({
   const [draftIdempotencyKey, setDraftIdempotencyKey] = useState(
     makePurchaseIdempotencyKey,
   );
+
+  const purchaseDraftDirty =
+    Boolean(supplierId) ||
+    Boolean(supplierInvoiceNumber.trim()) ||
+    Boolean(statedTotalMajor.trim()) ||
+    items.some(
+      (it) =>
+        Boolean(it.medicineId) ||
+        Boolean(it.medicineLabel?.trim()) ||
+        Boolean(it.purchasePriceMajor?.trim()) ||
+        Boolean(it.sellingPriceMajor?.trim()),
+    );
+
+  const purchaseDraft = useAutoSaveDraft({
+    formType: "purchase_invoice",
+    draftId: editingId ? `edit_${editingId}` : "new",
+    branchId: branchId || selectedBranchId || null,
+    data: {
+      branchId,
+      supplierId,
+      supplierInvoiceNumber,
+      invoiceDate,
+      statedTotalMajor,
+      source,
+      ocrJobId,
+      invoiceFileId,
+      items,
+    },
+    isDirty: purchaseDraftDirty,
+    enabled: mode === "workbench",
+    schemaVersion: 1,
+    onRestore: (saved) => {
+      if (saved.branchId) setBranchId(saved.branchId);
+      if (typeof saved.supplierId === "string") setSupplierId(saved.supplierId);
+      if (typeof saved.supplierInvoiceNumber === "string")
+        setSupplierInvoiceNumber(saved.supplierInvoiceNumber);
+      if (typeof saved.invoiceDate === "string") setInvoiceDate(saved.invoiceDate);
+      if (typeof saved.statedTotalMajor === "string")
+        setStatedTotalMajor(saved.statedTotalMajor);
+      if (saved.source === "ocr" || saved.source === "manual")
+        setSource(saved.source);
+      if (saved.ocrJobId !== undefined) setOcrJobId(saved.ocrJobId);
+      if (saved.invoiceFileId !== undefined) setInvoiceFileId(saved.invoiceFileId);
+      if (Array.isArray(saved.items) && saved.items.length > 0) {
+        itemsRef.current = saved.items;
+        setItems(saved.items);
+      }
+    },
+  });
 
   const matchesInitial =
     page === 1 && !search && !statusFilter && !selectedBranchId;
@@ -561,81 +618,106 @@ export default function PurchasesView({
       notify.error(t("val.selectBranch"));
       return;
     }
-    setOcrLoading(true);
-    try {
-      const compressed = await compressInvoiceFile(rawFile);
-      const fd = new FormData();
-      fd.append("file", compressed);
-      fd.append("branchId", targetBranch);
-      if (compressed.type.startsWith("image/")) {
-        setPreviewUrl(URL.createObjectURL(compressed));
-      } else {
-        setPreviewUrl(null);
+    lastOcrFileRef.current = rawFile;
+    await singleFlight.run("purchase-ocr-upload", async () => {
+      const runId = ocrAi.start();
+      if (runId === null) return;
+      setOcrLoading(true);
+      try {
+        const compressed = await compressInvoiceFile(rawFile);
+        if (!ocrAi.isCurrentRun(runId)) return;
+        const fd = new FormData();
+        fd.append("file", compressed);
+        fd.append("branchId", targetBranch);
+        if (compressed.type.startsWith("image/")) {
+          setPreviewUrl(URL.createObjectURL(compressed));
+        } else {
+          setPreviewUrl(null);
+        }
+        ocrAi.enterServerPhase(runId);
+        const res = await safeAction(() => createOcrJobAction(fd));
+        if (!ocrAi.isCurrentRun(runId)) return;
+        if (!res.ok) {
+          ocrAi.fail(
+            runId,
+            { status: res.error.status, message: res.error.message },
+            t("app.errorGeneric"),
+          );
+          notify.apiError(res.error);
+          return;
+        }
+        const job = res.data.data;
+        ocrAi.complete(runId);
+        setEditingId(null);
+        setBranchId(targetBranch);
+        setMode("workbench");
+        setSource("ocr");
+        setOcrJobId(job._id);
+        const fid =
+          typeof job.fileId === "string"
+            ? job.fileId
+            : job.fileId?._id ?? job.file?._id;
+        setInvoiceFileId(fid);
+        setOcrWarnings(job.warnings ?? []);
+        setOcrConfidence(job.overallConfidence ?? null);
+        const h = job.extractedHeader ?? {};
+        if (h.matchedSupplierId) setSupplierId(h.matchedSupplierId);
+        if (h.supplierInvoiceNumber)
+          setSupplierInvoiceNumber(h.supplierInvoiceNumber);
+        if (h.invoiceDate) setInvoiceDate(h.invoiceDate);
+        if (h.statedTotalMinor)
+          setStatedTotalMajor(minorToInput(h.statedTotalMinor));
+        if (job.extractedItems?.length) {
+          setItems(
+            job.extractedItems.map((it) => ({
+              medicineId: it.matchedMedicineId || "",
+              medicineLabel: it.matchedMedicineName || "",
+              extractedName: it.extractedName,
+              extractedBarcode: it.barcode ?? null,
+              extractedActiveIngredient: it.activeIngredient ?? null,
+              extractedStrength: it.strength ?? null,
+              extractedDosageForm: it.dosageForm ?? null,
+              quantity: it.quantity || 1,
+              bonusQuantity: it.bonusQuantity || 0,
+              purchasePriceMajor: minorToInput(it.unitPurchasePriceMinor || 0),
+              discountPct: ((it.discountValue || 0) / 100).toFixed(2),
+              // Only populate sellingPriceMajor if OCR actually returned a positive selling price
+              sellingPriceMajor:
+                it.sellingPriceMinor && it.sellingPriceMinor > 0
+                  ? minorToInput(it.sellingPriceMinor)
+                  : "",
+              batchNumber:
+                it.batchNumber || `OCR-${Date.now().toString().slice(-4)}`,
+              expiryDate: it.expiryDate || futureISO(365),
+              lowConfidence: it.lowConfidence,
+              matchCandidates: it.matchCandidates,
+              catalogMatch: it.catalogMatch ?? null,
+              catalogMatches: it.catalogMatches ?? [],
+              needsReviewConfirm: it.needsReviewConfirm,
+              ambiguousMatch: it.ambiguousMatch,
+              unrecognized: it.unrecognized,
+              duplicateItem: it.duplicateItem,
+              isExpired: it.isExpired,
+              isNearExpiry: it.isNearExpiry,
+            })),
+          );
+        }
+        notify.success(t("purchase.ocrWarning"));
+      } catch (err) {
+        if (ocrAi.isCurrentRun(runId)) {
+          ocrAi.fail(
+            runId,
+            {
+              status: 0,
+              message: err instanceof Error ? err.message : t("app.errorGeneric"),
+            },
+            t("app.errorGeneric"),
+          );
+        }
+      } finally {
+        setOcrLoading(false);
       }
-      const res = await createOcrJobAction(fd);
-      if (!res.ok) {
-        notify.apiError(res.error);
-        return;
-      }
-      const job = res.data.data;
-      setEditingId(null);
-      setBranchId(targetBranch);
-      setMode("workbench");
-      setSource("ocr");
-      setOcrJobId(job._id);
-      const fid =
-        typeof job.fileId === "string"
-          ? job.fileId
-          : job.fileId?._id ?? job.file?._id;
-      setInvoiceFileId(fid);
-      setOcrWarnings(job.warnings ?? []);
-      setOcrConfidence(job.overallConfidence ?? null);
-      const h = job.extractedHeader ?? {};
-      if (h.matchedSupplierId) setSupplierId(h.matchedSupplierId);
-      if (h.supplierInvoiceNumber)
-        setSupplierInvoiceNumber(h.supplierInvoiceNumber);
-      if (h.invoiceDate) setInvoiceDate(h.invoiceDate);
-      if (h.statedTotalMinor)
-        setStatedTotalMajor(minorToInput(h.statedTotalMinor));
-      if (job.extractedItems?.length) {
-        setItems(
-          job.extractedItems.map((it) => ({
-            medicineId: it.matchedMedicineId || "",
-            medicineLabel: it.matchedMedicineName || "",
-            extractedName: it.extractedName,
-            extractedBarcode: it.barcode ?? null,
-            extractedActiveIngredient: it.activeIngredient ?? null,
-            extractedStrength: it.strength ?? null,
-            extractedDosageForm: it.dosageForm ?? null,
-            quantity: it.quantity || 1,
-            bonusQuantity: it.bonusQuantity || 0,
-            purchasePriceMajor: minorToInput(it.unitPurchasePriceMinor || 0),
-            discountPct: ((it.discountValue || 0) / 100).toFixed(2),
-            // Only populate sellingPriceMajor if OCR actually returned a positive selling price
-            sellingPriceMajor:
-              it.sellingPriceMinor && it.sellingPriceMinor > 0
-                ? minorToInput(it.sellingPriceMinor)
-                : "",
-            batchNumber:
-              it.batchNumber || `OCR-${Date.now().toString().slice(-4)}`,
-            expiryDate: it.expiryDate || futureISO(365),
-            lowConfidence: it.lowConfidence,
-            matchCandidates: it.matchCandidates,
-            catalogMatch: it.catalogMatch ?? null,
-            catalogMatches: it.catalogMatches ?? [],
-            needsReviewConfirm: it.needsReviewConfirm,
-            ambiguousMatch: it.ambiguousMatch,
-            unrecognized: it.unrecognized,
-            duplicateItem: it.duplicateItem,
-            isExpired: it.isExpired,
-            isNearExpiry: it.isNearExpiry,
-          })),
-        );
-      }
-      notify.success(t("purchase.ocrWarning"));
-    } finally {
-      setOcrLoading(false);
-    }
+    });
   };
 
   const openEditDraft = (id: string) => {
@@ -871,6 +953,7 @@ export default function PurchasesView({
               return notify.apiError(res.error, { isCriticalMutation: true });
             }
             purchaseTxGuard.clearUnconfirmed();
+            purchaseDraft.clearDraftOnSuccess();
             notify.success(t("purchase.savedPending"));
             invalidateAfterMutation("purchase_saved");
             resetWorkbench();
@@ -1168,9 +1251,14 @@ export default function PurchasesView({
           <PurchaseReturnsPanel view={listTab} canApprove={canApprove} />
         )
       ) : (
-        <div
-          className={`grid grid-cols-1 gap-6 ${previewUrl ? "lg:grid-cols-12" : ""}`}
-        >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <DraftRecoveryBanner draft={purchaseDraft} className="flex-1" />
+            <DraftStatusBadge status={purchaseDraft.status} />
+          </div>
+          <div
+            className={`grid grid-cols-1 gap-6 ${previewUrl ? "lg:grid-cols-12" : ""}`}
+          >
           {previewUrl && (
             <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm lg:col-span-5">
               <div className="flex items-center justify-between">
@@ -1941,6 +2029,7 @@ export default function PurchasesView({
             </form>
           </div>
         </div>
+        </div>
       )}
 
       {/* Detail Modal */}
@@ -2001,6 +2090,9 @@ export default function PurchasesView({
                     <th className="py-2 text-start">
                       {t("purchase.expiryDate")}
                     </th>
+                    {isOwner && (
+                      <th className="py-2 text-start">{t("rank.label")}</th>
+                    )}
                     <th className="py-2 text-end">{t("pos.lineTotal")}</th>
                   </tr>
                 </thead>
@@ -2020,6 +2112,20 @@ export default function PurchasesView({
                       <td className="py-2">
                         {formatDate(it.expiryDate, locale)}
                       </td>
+                      {isOwner && (
+                        <td className="py-2">
+                          {it.purchaseDiscountRank ? (
+                            <MedicineRankBadge
+                              rank={it.purchaseDiscountRank}
+                              discountPctBps={it.effectiveDiscountPctBps}
+                              showPercent
+                              compact
+                            />
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      )}
                       <td className="py-2 text-end">
                         <Money minor={it.lineNetTotalMinor} />
                       </td>
@@ -2099,6 +2205,7 @@ export default function PurchasesView({
       <UnifiedMedicineReviewModal
         open={!!unifiedReview}
         request={unifiedReview}
+        isOwner={isOwner}
         onClose={() => {
           setUnifiedReview(null);
           window.setTimeout(() => purchaseScanRef.current?.focus(), 40);
@@ -2137,6 +2244,24 @@ export default function PurchasesView({
             );
           }
         }}
+      />
+      <AIProcessingOverlay
+        mode="overlay"
+        operationType="purchase_ocr"
+        title={t("ai.ocr.title")}
+        description={t("ai.ocr.description")}
+        state={ocrAi.state}
+        stages={ocrAi.stages}
+        cancellable
+        onCancel={() => {
+          ocrAi.cancel();
+          setOcrLoading(false);
+        }}
+        onRetry={() => {
+          if (lastOcrFileRef.current)
+            void handleOcrFile(lastOcrFileRef.current);
+        }}
+        onDismiss={() => ocrAi.reset()}
       />
     </div>
   );

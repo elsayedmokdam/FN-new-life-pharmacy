@@ -9,6 +9,7 @@ import AuthLayout from "@/components/shared/auth-layout/AuthLayout";
 import AppForm from "@/components/shared/app-form/AppForm";
 import AppInput from "@/components/shared/app-input/AppInput";
 import AppButton from "@/components/shared/app-button/AppButton";
+import PlatformContactCard from "@/components/shared/platform-contact/PlatformContactCard";
 import { useT } from "@/i18n/LocaleProvider";
 import { useCooldown } from "@/hooks/useCooldown";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
@@ -38,7 +39,7 @@ export default function SigninForm() {
     const fallback = roleHome(session?.user?.role);
     const target = callbackUrl ? safeRedirect(callbackUrl, fallback) : fallback;
     router.push(target);
-    router.refresh();
+    window.location.reload();
   };
 
   const handlePasswordSubmit = async (values: {
@@ -204,6 +205,11 @@ export default function SigninForm() {
           </Link>
         </div>
       </AppForm>
+      <PlatformContactCard
+        publicSignIn
+        variant="compact"
+        className="mt-5"
+      />
     </AuthLayout>
   );
 }

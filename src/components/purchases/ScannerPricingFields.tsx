@@ -1,7 +1,9 @@
 "use client";
 
 import { FiAlertCircle, FiTag } from "react-icons/fi";
+import MedicineRankBadge from "@/components/shared/medicine-rank-badge/MedicineRankBadge";
 import { useT } from "@/i18n/LocaleProvider";
+import { classifyDiscountRank } from "@/lib/medicineRank";
 import {
   getScannerPricingErrorKey,
   getScannerPricingReadOnlySummary,
@@ -17,6 +19,8 @@ export interface ScannerPricingFieldsProps {
   value: ScannerPricingState;
   onChange: (next: ScannerPricingState) => void;
   showErrors?: boolean;
+  /** Strictly Owner-only visibility for medicine discount rank badges. */
+  showRank?: boolean;
 }
 
 /**
@@ -31,6 +35,7 @@ export default function ScannerPricingFields({
   value,
   onChange,
   showErrors = false,
+  showRank = false,
 }: ScannerPricingFieldsProps) {
   const { t } = useT();
 
@@ -38,6 +43,10 @@ export default function ScannerPricingFields({
   const errorKey = getScannerPricingErrorKey(validation.errorCode);
   const { discountAmountLabel, discountPctLabel } =
     getScannerPricingReadOnlySummary(value);
+  const previewRank =
+    showRank && validation.valid && validation.resolved
+      ? classifyDiscountRank(validation.resolved.discountPctBps)
+      : null;
 
   const isPurchaseManual = value.activeInput === "purchase";
   const isDiscountManual = value.activeInput === "discount";
@@ -258,6 +267,13 @@ export default function ScannerPricingFields({
             {discountPctLabel}
           </span>
         </div>
+        {previewRank && validation.resolved && (
+          <MedicineRankBadge
+            rank={previewRank}
+            discountPctBps={validation.resolved.discountPctBps}
+            showPercent
+          />
+        )}
       </div>
 
       {shouldDisplayError && errorKey && (

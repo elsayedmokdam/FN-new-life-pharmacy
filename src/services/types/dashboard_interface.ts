@@ -1,7 +1,8 @@
 import type { ActiveShift } from "./shift_interface";
 import type { BranchSummary, StaffPermissions } from "./auth_interface";
-import type { SubscriptionStatus } from "./enums";
+import type { MedicineDiscountRank, SubscriptionStatus } from "./enums";
 import type {
+  ForecastAlertLevel,
   ForecastSummaryPayload,
   StockForecastRow,
 } from "./inventory_interface";
@@ -29,6 +30,59 @@ export interface AdminDashboardPayload {
     uptimeSeconds: number;
     timestamp: string;
   };
+}
+
+export interface AdminPlatformAnalyticsPayload {
+  planDistribution: Array<{
+    code: string;
+    name: string;
+    total: number;
+    active: number;
+    grace_period: number;
+    expired: number;
+    suspended: number;
+  }>;
+  monthlyTrends: Array<{
+    month: string;
+    subscriptionsCreated: number;
+    cashCollectedMinor: number;
+    collectionsCount: number;
+  }>;
+  upgradeFunnel: {
+    byStatus: Record<string, number>;
+    totalRequests: number;
+    activeCount: number;
+    completedCount: number;
+    conversionRatePct: number;
+  };
+  productAdoption: {
+    totalTenants: number;
+    posActiveTenants: number;
+    posAdoptionPct: number;
+    inventoryActiveTenants: number;
+    inventoryAdoptionPct: number;
+    purchasesActiveTenants: number;
+    purchasesAdoptionPct: number;
+    ocrActiveTenants: number;
+    ocrAdoptionPct: number;
+    aiPrescriptionTenants: number;
+    aiPrescriptionAdoptionPct: number;
+    onboardingCompletedTenants: number;
+    onboardingCompletionPct: number;
+  };
+  supportAnalytics: {
+    byStatus: Record<string, number>;
+    openCount: number;
+    resolvedCount: number;
+    byCategory: Array<{ category: string; count: number }>;
+    avgFirstResponseHours: number | null;
+    avgResolutionHours: number | null;
+  };
+  feedbackAnalytics: {
+    byStatus: Record<string, number>;
+    total: number;
+  };
+  generatedAt: string;
 }
 
 export interface OwnerDashboardPayload {
@@ -127,4 +181,96 @@ export interface StaffDashboardPayload {
   currentShift: ActiveShift | null;
   availableMedicinesCount: number;
   permissions?: StaffPermissions;
+}
+
+export interface ProfitableMedicineRow {
+  medicineId: string;
+  brandName: string;
+  brandNameAr?: string | null;
+  genericName?: string | null;
+  concentration?: string | null;
+  dosageForm?: string | null;
+  isStripBased?: boolean;
+  stripsPerPack?: number;
+  netUnitsSold: number;
+  netRevenueMinor: number;
+  netCogsMinor: number;
+  grossProfitMinor: number;
+  profitMarginPct: number;
+  avgSellingPriceMinor: number;
+  currentAvailableStock: number;
+  purchaseDiscountPct: number | null;
+  purchaseDiscountPctBps: number | null;
+  medicineRank: MedicineDiscountRank | null;
+  salesTrendPct: number | null;
+  profitChangePct: number | null;
+  previousGrossProfitMinor: number | null;
+  forecastAlertLevel?: ForecastAlertLevel | null;
+  predictedDaysRemaining?: number | null;
+  branchBreakdown?: Array<{
+    branchId: string;
+    branchName: string;
+    netUnitsSold: number;
+    netRevenueMinor: number;
+    grossProfitMinor: number;
+    profitMarginPct: number;
+  }>;
+}
+
+export interface MedicineProfitabilityPayload {
+  period: {
+    period: string;
+    from: string | null;
+    to: string | null;
+    previousFrom?: string | null;
+    previousTo?: string | null;
+    currency: string;
+    timezone: string;
+  };
+  summary: {
+    totalNetRevenueMinor: number;
+    totalNetCogsMinor: number;
+    totalGrossProfitMinor: number;
+    overallGrossMarginPct: number;
+    totalNetUnitsSold: number;
+    medicinesAnalyzed: number;
+  };
+  topProfitable: ProfitableMedicineRow[];
+  bestMargin: {
+    minVolumeThreshold: number;
+    items: ProfitableMedicineRow[];
+  };
+  rankDistribution: {
+    totalRankedSkus: number;
+    unrankedSkus: number;
+    tiers: Array<{
+      rank: MedicineDiscountRank;
+      count: number;
+      percentage: number;
+    }>;
+  };
+  profitTrend: Array<{
+    date: string;
+    netRevenueMinor: number;
+    netCogsMinor: number;
+    grossProfitMinor: number;
+    unitsSold: number;
+  }>;
+  insights: {
+    highProfitHighVolume: ProfitableMedicineRow[];
+    highMarginLowVolume: ProfitableMedicineRow[];
+    highVolumeLowMargin: ProfitableMedicineRow[];
+    diamondSlowMovers: Array<{
+      medicineId: string;
+      brandName: string;
+      brandNameAr?: string | null;
+      currentAvailableStock: number;
+      netUnitsSold: number;
+      purchaseDiscountPct: number | null;
+      purchaseDiscountPctBps: number | null;
+      medicineRank: MedicineDiscountRank;
+    }>;
+    profitableLowStock: ProfitableMedicineRow[];
+    decliningProfitability: ProfitableMedicineRow[];
+  };
 }

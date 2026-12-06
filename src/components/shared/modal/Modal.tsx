@@ -10,6 +10,7 @@ interface ModalProps {
   title: string;
   children: React.ReactNode;
   size?: "sm" | "md" | "lg";
+  preventClose?: boolean;
 }
 
 export default function Modal({
@@ -18,19 +19,22 @@ export default function Modal({
   title,
   children,
   size = "md",
+  preventClose = false,
 }: ModalProps) {
   useEffect(() => {
-    if (!open) return;
+    if (!open || preventClose) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, preventClose]);
 
   if (!open) return null;
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) =>
+        !preventClose && e.target === e.currentTarget && onClose()
+      }
     >
       <div
         role="dialog"
@@ -49,9 +53,10 @@ export default function Modal({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            disabled={preventClose}
+            onClick={() => !preventClose && onClose()}
             aria-label="close"
-            className="flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"
+            className="flex size-9 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
           >
             <FiX />
           </button>

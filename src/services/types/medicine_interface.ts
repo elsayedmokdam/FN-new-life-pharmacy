@@ -1,4 +1,5 @@
 import type {
+  MedicineDiscountRank,
   MedicineScope,
   MedicineStatus,
   PackagingType,
@@ -114,6 +115,8 @@ export interface Medicine {
   defaultStripSellingPriceMinor?: number | null;
   stripSellingPriceMinor?: number;
   defaultPurchasePriceMinor?: number; // stripped for staff by backend
+  discountRank?: MedicineDiscountRank | null; // owner-only
+  effectiveDiscountPctBps?: number | null; // owner-only
   minStockThreshold?: number;
   status: MedicineStatus;
   createdAt?: string;

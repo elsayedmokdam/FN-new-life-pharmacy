@@ -272,6 +272,7 @@ export interface CreateSalePayload {
   deliveryFeeMinor?: number;
   deliveryNotes?: string;
   notes?: string;
+  prescriptionScanId?: string;
   idempotencyKey?: string;
 }
 

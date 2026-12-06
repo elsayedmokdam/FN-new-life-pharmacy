@@ -70,15 +70,22 @@ export default function BranchesView({
     };
     if (modal === "create") {
       const res = await createBranchAction(payload);
-      if (!res.ok) return notify.apiError(res.error);
+      if (!res.ok) {
+        notify.apiError(res.error);
+        return false;
+      }
       notify.success(t("app.createdSuccess"));
     } else if (modal) {
       const res = await updateBranchAction(modal._id, payload);
-      if (!res.ok) return notify.apiError(res.error);
+      if (!res.ok) {
+        notify.apiError(res.error);
+        return false;
+      }
       notify.success(t("app.updatedSuccess"));
     }
     setModal(null);
     reload();
+    return true;
   };
 
   const onToggleStatus = async (b: BranchSummary) => {
@@ -233,6 +240,10 @@ export default function BranchesView({
           <AppForm
             key={modal === "create" ? "create-branch" : modal._id}
             schema={schema}
+            draft={{
+              formType: "branch",
+              draftId: modal === "create" ? "new" : `edit_${modal._id}`,
+            }}
             defaultValues={
               modal === "create"
                 ? {

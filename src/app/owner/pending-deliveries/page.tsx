@@ -28,7 +28,7 @@ export default async function OwnerPendingDeliveriesPage() {
       <PageHeader
         icon={<FiTruck className="size-5" />}
         title={t("delivery.pendingPageTitle")}
-        subtitle={t("delivery.pendingPageSubtitle")}
+        // subtitle={t("delivery.pendingPageSubtitle")}
       />
       {!res.ok ? (
         <div className="p-6">

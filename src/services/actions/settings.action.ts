@@ -6,6 +6,7 @@ import type {
   InventorySettings,
   PlatformSettings,
   UpdatePharmacyProfilePayload,
+  UpdatePlatformContactPayload,
   WhatsappSettings,
 } from "../types/settings_interface";
 
@@ -49,6 +50,20 @@ export async function getPlatformSettingsAction() {
 
 export async function updatePlatformSettingsAction(payload: Partial<PlatformSettings>) {
   return $SERVICE_REPOSITORY.Settings.updatePlatform(payload);
+}
+
+export async function getPublicSignInContactAction() {
+  return $SERVICE_REPOSITORY.Settings.getPublicSignInContact();
+}
+
+export async function getPlatformContactAction() {
+  return $SERVICE_REPOSITORY.Settings.getPlatformContact();
+}
+
+export async function updatePlatformContactAction(
+  payload: UpdatePlatformContactPayload,
+) {
+  return $SERVICE_REPOSITORY.Settings.updatePlatformContact(payload);
 }
 
 export async function getWhatsappSettingsAction() {

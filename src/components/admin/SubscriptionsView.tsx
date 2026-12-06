@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   FiCreditCard,
   FiEdit2,
@@ -21,6 +22,7 @@ import AppInput from "@/components/shared/app-input/AppInput";
 import AppMoneyInput from "@/components/shared/app-money-input/AppMoneyInput";
 import AppSelectOptions from "@/components/shared/app-select-options/AppSelectOptions";
 import AppCheckbox from "@/components/shared/app-checkbox/AppCheckbox";
+import UpgradeRequestsTab from "./UpgradeRequestsTab";
 import { useT } from "@/i18n/LocaleProvider";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { formatMinor, minorToInput, parseMinor } from "@/lib/money";
@@ -33,6 +35,7 @@ import {
   getSubscriptionsAction,
   renewSubscriptionAction,
   setSubscriptionStatusAction,
+  syncPlanSubscribersAction,
   updatePlanAction,
 } from "@/services/actions/subscriptions.action";
 import { notify } from "@/services/utils/helpers/alerts";
@@ -64,7 +67,18 @@ export default function SubscriptionsView({
   owners: OwnerRow[];
 }) {
   const { t, locale } = useT();
-  const [tab, setTab] = useState<"subs" | "plans" | "cash">("subs");
+  const searchParams = useSearchParams();
+  const initialTab =
+    searchParams.get("tab") === "requests"
+      ? "requests"
+      : searchParams.get("tab") === "plans"
+        ? "plans"
+        : searchParams.get("tab") === "cash"
+          ? "cash"
+          : "subs";
+  const [tab, setTab] = useState<"subs" | "plans" | "cash" | "requests">(
+    initialTab,
+  );
   const [plans, setPlans] = useState(initialPlans);
   const [subs, setSubs] = useState(initialSubs);
   const [cash, setCash] = useState(initialCash);
@@ -80,6 +94,9 @@ export default function SubscriptionsView({
   );
   const [renewVoucher, setRenewVoucher] = useState<File | null>(null);
   const [statusTarget, setStatusTarget] = useState<SubscriptionRecord | null>(
+    null,
+  );
+  const [syncPlanTarget, setSyncPlanTarget] = useState<SubscriptionPlan | null>(
     null,
   );
 
@@ -119,6 +136,10 @@ export default function SubscriptionsView({
       ocr: Boolean(values.featureOcr),
       whatsapp: Boolean(values.featureWhatsapp),
       multiBranchAnalytics: Boolean(values.featureMultiBranch),
+      aiPrescriptionScanner: Boolean(values.featureAiPrescriptionScanner),
+      medicineProfitabilityAnalytics: Boolean(
+        values.featureMedicineProfitabilityAnalytics,
+      ),
     };
     if (planModal === "create") {
       const res = await createPlanAction({
@@ -130,6 +151,7 @@ export default function SubscriptionsView({
         maxBranches: Number(values.maxBranches),
         maxStaff: Number(values.maxStaff),
         monthlyOcrQuota: Number(values.monthlyOcrQuota),
+        monthlyPrescriptionAiQuota: Number(values.monthlyPrescriptionAiQuota),
         monthlyWhatsappQuota: Number(values.monthlyWhatsappQuota),
         features,
       });
@@ -144,6 +166,7 @@ export default function SubscriptionsView({
         maxBranches: Number(values.maxBranches),
         maxStaff: Number(values.maxStaff),
         monthlyOcrQuota: Number(values.monthlyOcrQuota),
+        monthlyPrescriptionAiQuota: Number(values.monthlyPrescriptionAiQuota),
         monthlyWhatsappQuota: Number(values.monthlyWhatsappQuota),
         features,
         status: values.status,
@@ -152,6 +175,20 @@ export default function SubscriptionsView({
       notify.success(t("app.updatedSuccess"));
     }
     setPlanModal(null);
+    reloadAll();
+  };
+
+  const onSyncPlanSubscribers = async (reason: string) => {
+    if (!syncPlanTarget) return;
+    const res = await syncPlanSubscribersAction(syncPlanTarget._id, {
+      confirm: true,
+      reason: reason || undefined,
+    });
+    if (!res.ok) return notify.apiError(res.error);
+    notify.success(
+      `${t("subscription.syncSubscribersSuccess")} (${res.data.data.affectedSubscriptionsCount})`,
+    );
+    setSyncPlanTarget(null);
     reloadAll();
   };
 
@@ -352,6 +389,7 @@ export default function SubscriptionsView({
             { value: "subs", label: t("subscription.ownerSubs") },
             { value: "plans", label: t("subscription.plans") },
             { value: "cash", label: t("subscription.cashCollections") },
+            { value: "requests", label: t("upgradeRequest.adminTab") },
           ]}
         />
         <div className="flex flex-wrap gap-2">
@@ -426,21 +464,61 @@ export default function SubscriptionsView({
                     </strong>
                   </div>
                   <div>
+                    {t("subscription.prescriptionAiQuota")}:{" "}
+                    <strong className="text-foreground">
+                      {p.monthlyPrescriptionAiQuota ?? 150}
+                    </strong>
+                  </div>
+                  <div>
                     {t("subscription.whatsappQuota")}:{" "}
                     <strong className="text-foreground">
                       {p.monthlyWhatsappQuota}
                     </strong>
                   </div>
                 </div>
+                <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                  {[
+                    {
+                      label: t("subscription.featureAiPrescription"),
+                      on: p.features?.aiPrescriptionScanner === true,
+                    },
+                    {
+                      label: t("subscription.featureProfitability"),
+                      on: p.features?.medicineProfitabilityAnalytics === true,
+                    },
+                  ].map((badge) => (
+                    <span
+                      key={badge.label}
+                      className={`rounded-full border px-2 py-0.5 font-medium ${
+                        badge.on
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                          : "border-border bg-muted/50 text-muted-foreground"
+                      }`}
+                    >
+                      {badge.on ? "✓ " : "✕ "}
+                      {badge.label}
+                    </span>
+                  ))}
+                </div>
               </div>
-              <AppButton
-                size="sm"
-                variant="outline"
-                onClick={() => setPlanModal(p)}
-              >
-                <FiEdit2 className="size-3.5" />
-                {t("subscription.editPlan")}
-              </AppButton>
+              <div className="flex flex-wrap gap-2">
+                <AppButton
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPlanModal(p)}
+                >
+                  <FiEdit2 className="size-3.5" />
+                  {t("subscription.editPlan")}
+                </AppButton>
+                <AppButton
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setSyncPlanTarget(p)}
+                >
+                  <FiRefreshCw className="size-3.5" />
+                  {t("subscription.syncSubscribers")}
+                </AppButton>
+              </div>
             </div>
           ))}
         </div>
@@ -473,6 +551,21 @@ export default function SubscriptionsView({
         </div>
       )}
 
+      {tab === "requests" && (
+        <UpgradeRequestsTab
+          onFulfilled={() => {
+            startTransition(async () => {
+              const [sRes, cRes] = await Promise.all([
+                getSubscriptionsAction({ page: 1, limit: 25 }),
+                getCashCollectionsAction({ page: 1, limit: 25 }),
+              ]);
+              if (sRes.ok) setSubs(sRes.data.data);
+              if (cRes.ok) setCash(cRes.data.data);
+            });
+          }}
+        />
+      )}
+
       {/* Create / Edit Plan Modal */}
       <Modal
         open={!!planModal}
@@ -499,10 +592,13 @@ export default function SubscriptionsView({
                     maxBranches: "3",
                     maxStaff: "15",
                     monthlyOcrQuota: "200",
+                    monthlyPrescriptionAiQuota: "150",
                     monthlyWhatsappQuota: "300",
                     featureOcr: true,
                     featureWhatsapp: true,
                     featureMultiBranch: true,
+                    featureAiPrescriptionScanner: false,
+                    featureMedicineProfitabilityAnalytics: false,
                     status: "active",
                   }
                 : {
@@ -514,6 +610,9 @@ export default function SubscriptionsView({
                     maxBranches: String(planModal.maxBranches),
                     maxStaff: String(planModal.maxStaff),
                     monthlyOcrQuota: String(planModal.monthlyOcrQuota ?? 0),
+                    monthlyPrescriptionAiQuota: String(
+                      planModal.monthlyPrescriptionAiQuota ?? 150,
+                    ),
                     monthlyWhatsappQuota: String(
                       planModal.monthlyWhatsappQuota ?? 0,
                     ),
@@ -522,6 +621,11 @@ export default function SubscriptionsView({
                     featureMultiBranch: Boolean(
                       planModal.features?.multiBranchAnalytics,
                     ),
+                    featureAiPrescriptionScanner:
+                      planModal.features?.aiPrescriptionScanner === true,
+                    featureMedicineProfitabilityAnalytics:
+                      planModal.features?.medicineProfitabilityAnalytics ===
+                      true,
                     status: planModal.status,
                   }
             }
@@ -583,6 +687,12 @@ export default function SubscriptionsView({
                 props: { type: "number", dir: "ltr" },
               },
               {
+                name: "monthlyPrescriptionAiQuota",
+                type: "input",
+                label: t("subscription.prescriptionAiQuota"),
+                props: { type: "number", dir: "ltr" },
+              },
+              {
                 name: "monthlyWhatsappQuota",
                 type: "input",
                 label: t("subscription.whatsappQuota"),
@@ -601,8 +711,18 @@ export default function SubscriptionsView({
               {
                 name: "featureMultiBranch",
                 type: "checkbox",
-                wrapperClassName: "sm:col-span-2",
                 props: { label: t("subscription.featureMultiBranch") },
+              },
+              {
+                name: "featureAiPrescriptionScanner",
+                type: "checkbox",
+                props: { label: t("subscription.featureAiPrescription") },
+              },
+              {
+                name: "featureMedicineProfitabilityAnalytics",
+                type: "checkbox",
+                wrapperClassName: "sm:col-span-2",
+                props: { label: t("subscription.featureProfitability") },
               },
             ]}
           />
@@ -745,6 +865,21 @@ export default function SubscriptionsView({
         confirmText={t("app.confirm")}
         required={false}
         onConfirm={onToggleSubStatus}
+      />
+
+      {/* Explicitly Confirmed Plan Feature Sync Dialog */}
+      <ReasonDialog
+        open={!!syncPlanTarget}
+        onClose={() => setSyncPlanTarget(null)}
+        title={
+          syncPlanTarget
+            ? `${t("subscription.syncSubscribers")} — ${syncPlanTarget.name}`
+            : t("subscription.syncSubscribers")
+        }
+        label={t("subscription.syncSubscribersDesc")}
+        confirmText={t("app.confirm")}
+        required={false}
+        onConfirm={onSyncPlanSubscribers}
       />
     </div>
   );

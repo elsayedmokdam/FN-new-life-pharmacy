@@ -10,21 +10,27 @@ export const metadata: Metadata = { title: "Admin Dashboard" };
 
 export default async function AdminDashboardPage() {
   const { t } = await getT();
-  const res = await $SERVICE_REPOSITORY.Dashboard.getAdminDashboard();
+  const [res, analyticsRes] = await Promise.all([
+    $SERVICE_REPOSITORY.Dashboard.getAdminDashboard(),
+    $SERVICE_REPOSITORY.Dashboard.getAdminAnalytics(),
+  ]);
 
   return (
     <div>
       <PageHeader
         icon={<FiHome className="size-5" />}
         title={t("nav.dashboard")}
-        subtitle={t("app.subtitle")}
+        // subtitle={t("app.subtitle")}
       />
       {!res.ok ? (
         <div className="p-6">
           <ApiError error={res.error} />
         </div>
       ) : (
-        <AdminDashboardView data={res.data.data} />
+        <AdminDashboardView
+          data={res.data.data}
+          analytics={analyticsRes.ok ? analyticsRes.data.data : null}
+        />
       )}
     </div>
   );

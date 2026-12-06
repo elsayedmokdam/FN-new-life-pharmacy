@@ -26,7 +26,7 @@ export default async function OwnerAuditLogsPage() {
       <PageHeader
         icon={<FiActivity className="size-5" />}
         title={t("audit.title")}
-        subtitle={t("audit.subtitle")}
+        // subtitle={t("audit.subtitle")}
       />
       {!res.ok ? (
         <div className="p-6">

@@ -13,7 +13,7 @@ export default async function StaffAvailabilityPage() {
       <PageHeader
         icon={<FiSearch className="size-5" />}
         title={t("inventory.availabilityTitle")}
-        subtitle={t("inventory.availabilitySub")}
+        // subtitle={t("inventory.availabilitySub")}
       />
       <AvailabilityView />
     </div>

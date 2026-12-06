@@ -19,6 +19,10 @@ import PeriodFilter, {
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import DashboardCharts from "./DashboardCharts";
+import ProfitableMedicinesSection from "./ProfitableMedicinesSection";
+import OnboardingChecklistCard from "./OnboardingChecklistCard";
+import PlatformAnnouncementsBanner from "@/components/shared/announcements/PlatformAnnouncementsBanner";
+import PlatformContactCard from "@/components/shared/platform-contact/PlatformContactCard";
 import { useT } from "@/i18n/LocaleProvider";
 import { useCachedQuery } from "@/hooks/useCachedQuery";
 import {
@@ -117,6 +121,10 @@ export default function OwnerDashboardView({
         </div>
         <PeriodFilter value={periodVal} onChange={setPeriodVal} />
       </div>
+
+      {/* Platform Announcements & Progressive Owner Onboarding */}
+      <PlatformAnnouncementsBanner />
+      <OnboardingChecklistCard />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -398,6 +406,15 @@ export default function OwnerDashboardView({
           )}
         </div>
       )}
+
+      {/* Owner-Only Most Profitable Medicines & Rank Analytics (Subscription-Gated) */}
+      <ProfitableMedicinesSection
+        periodVal={periodVal}
+        branchId={selectedBranchId}
+      />
+
+      {/* Platform Support Quick Contact */}
+      <PlatformContactCard variant="compact" />
     </div>
   );
 }

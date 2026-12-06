@@ -30,6 +30,13 @@ import GS1DataPreview from "@/components/shared/barcode-scanner/GS1DataPreview";
 import UnknownBarcodeDialog from "@/components/shared/barcode-scanner/UnknownBarcodeDialog";
 import { playScanBeep } from "@/components/shared/barcode-scanner/utils/sound";
 import PosImageIdentifyModal from "./PosImageIdentifyModal";
+import PrescriptionScanModal from "./PrescriptionScanModal";
+import FeatureUpgradeNotice from "@/components/shared/feature-gate/FeatureUpgradeNotice";
+import DraftRecoveryBanner from "@/components/shared/draft/DraftRecoveryBanner";
+import DraftStatusBadge from "@/components/shared/draft/DraftStatusBadge";
+import { useAutoSaveDraft } from "@/hooks/useAutoSaveDraft";
+import { useSubscriptionFeature } from "@/hooks/useSubscriptionFeature";
+import type { ConfirmPrescriptionPayload } from "@/services/types/prescription_interface";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
 import { useT } from "@/i18n/LocaleProvider";
 import { usePharmacyBranding } from "@/hooks/usePharmacyBranding";
@@ -143,6 +150,14 @@ export default function PosView({
   const isOwner = profile?.role === "owner";
   const canDiscount =
     isOwner || Boolean(profile?.permissions?.canApplyDiscounts);
+  // Layer 1 (Tenant Subscription Entitlement) + Layer 2 (Employee Permission) — strictly independent
+  const rxSubAccess = useSubscriptionFeature("aiPrescriptionScanner", {
+    requireWrite: true,
+  });
+  const hasRxPermission =
+    isOwner ||
+    (profile?.permissions?.canUseAiPrescriptionScanner !== false &&
+      profile?.permissions?.canCreateSales !== false);
 
   useScrollRestoration("pos");
 
@@ -198,6 +213,11 @@ export default function PosView({
   const [scanLoading, setScanLoading] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [imageIdentifyOpen, setImageIdentifyOpen] = useState(false);
+  const [prescriptionModalOpen, setPrescriptionModalOpen] = useState(false);
+  const [rxUpgradeOpen, setRxUpgradeOpen] = useState(false);
+  const [prescriptionScanId, setPrescriptionScanId] = useState<string | null>(
+    null,
+  );
   const [lastGs1, setLastGs1] = useState<ParsedBarcodeInfo | null>(null);
   const [unknownScan, setUnknownScan] = useState<ScanBarcodeResult | null>(
     null,
@@ -251,6 +271,79 @@ export default function PosView({
   >([]);
   const canCreateDelivery =
     isOwner || profile?.permissions?.canManageDeliveryInvoices !== false;
+
+  const posDraftData = {
+    cart,
+    selectedCustomer,
+    invoiceDiscountType,
+    invoiceDiscountMajor,
+    discountReason,
+    paymentRows,
+    applyCustomerCredit,
+    transferOverpaymentToCredit,
+    allowPartialPayment,
+    notes,
+    invoiceType,
+    deliveryAssigneeId,
+    deliveryAddress,
+    deliveryPhone,
+    deliveryFeeMajor,
+    deliveryNotes,
+    dispatchNow,
+  };
+  const posDraftDirty =
+    cart.length > 0 ||
+    Boolean(selectedCustomer) ||
+    Boolean(notes.trim()) ||
+    Boolean(deliveryAddress.trim()) ||
+    Boolean(deliveryPhone.trim()) ||
+    Boolean(invoiceDiscountMajor.trim());
+
+  const posDraft = useAutoSaveDraft({
+    formType: "pos_sale",
+    draftId: "active",
+    branchId: activeBranchId || null,
+    data: posDraftData,
+    isDirty: posDraftDirty,
+    enabled: Boolean(activeBranchId),
+    schemaVersion: 1,
+    onRestore: (saved) => {
+      if (Array.isArray(saved.cart)) {
+        cartRef.current = saved.cart;
+        setCart(saved.cart);
+      }
+      if (saved.selectedCustomer !== undefined)
+        setSelectedCustomer(saved.selectedCustomer);
+      if (saved.invoiceDiscountType)
+        setInvoiceDiscountType(saved.invoiceDiscountType);
+      if (typeof saved.invoiceDiscountMajor === "string")
+        setInvoiceDiscountMajor(saved.invoiceDiscountMajor);
+      if (typeof saved.discountReason === "string")
+        setDiscountReason(saved.discountReason);
+      if (Array.isArray(saved.paymentRows) && saved.paymentRows.length > 0)
+        setPaymentRows(saved.paymentRows);
+      if (typeof saved.applyCustomerCredit === "boolean")
+        setApplyCustomerCredit(saved.applyCustomerCredit);
+      if (typeof saved.transferOverpaymentToCredit === "boolean")
+        setTransferOverpaymentToCredit(saved.transferOverpaymentToCredit);
+      if (typeof saved.allowPartialPayment === "boolean")
+        setAllowPartialPayment(saved.allowPartialPayment);
+      if (typeof saved.notes === "string") setNotes(saved.notes);
+      if (saved.invoiceType) setInvoiceType(saved.invoiceType);
+      if (typeof saved.deliveryAssigneeId === "string")
+        setDeliveryAssigneeId(saved.deliveryAssigneeId);
+      if (typeof saved.deliveryAddress === "string")
+        setDeliveryAddress(saved.deliveryAddress);
+      if (typeof saved.deliveryPhone === "string")
+        setDeliveryPhone(saved.deliveryPhone);
+      if (typeof saved.deliveryFeeMajor === "string")
+        setDeliveryFeeMajor(saved.deliveryFeeMajor);
+      if (typeof saved.deliveryNotes === "string")
+        setDeliveryNotes(saved.deliveryNotes);
+      if (typeof saved.dispatchNow === "boolean")
+        setDispatchNow(saved.dispatchNow);
+    },
+  });
 
   const activeBranchName =
     shift?.branch?.name ||
@@ -495,6 +588,72 @@ export default function PosView({
       cartRef.current = next;
       setCart(next);
     }
+    playScanBeep("success");
+    scanRef.current?.focus();
+  };
+
+  const addPrescriptionItemsToCart = (payload: ConfirmPrescriptionPayload) => {
+    const next = [...cartRef.current];
+    for (const item of payload.posItems) {
+      if (item.availableQuantity <= 0) continue;
+      const isStrip = Boolean(item.isStripBased);
+      const stripsPerPack = isStrip ? Math.max(2, item.stripsPerPack || 2) : 1;
+      const saleUnit = isStrip && item.saleUnit === "strip" ? "strip" : "pack";
+      const factor = isStrip && saleUnit === "pack" ? stripsPerPack : 1;
+      const maxSaleQty = Math.max(1, Math.floor(item.availableQuantity / factor));
+      const desiredSaleQty = Math.min(Math.max(1, item.saleQuantity || 1), maxSaleQty);
+      const packPrice = item.sellingPriceMinor;
+      const stripPrice =
+        item.stripSellingPriceMinor ??
+        computeStripPriceMinor(packPrice, stripsPerPack, null);
+      const unitPrice = saleUnit === "strip" ? stripPrice : packPrice;
+
+      const idx = next.findIndex((l) => l.medicineId === item.medicineId);
+      if (idx >= 0) {
+        const cur = next[idx];
+        const curFactor =
+          cur.isStripBased && cur.saleUnit === "pack" ? cur.stripsPerPack : 1;
+        const maxAllowed = Math.max(
+          1,
+          Math.floor(item.availableQuantity / curFactor),
+        );
+        const mergedSaleQty = Math.min(cur.saleQuantity + desiredSaleQty, maxAllowed);
+        next[idx] = {
+          ...cur,
+          saleQuantity: mergedSaleQty,
+          quantity: mergedSaleQty * curFactor,
+          availableQuantity: item.availableQuantity,
+          isNearExpiry: item.isNearExpiry,
+          nearestEligibleBatch: item.nearestEligibleBatch,
+          eligibleBatches: item.eligibleBatches,
+        };
+      } else {
+        next.push({
+          medicineId: item.medicineId,
+          brandName: item.brandName,
+          unitPriceMinor: unitPrice,
+          packSellingPriceMinor: packPrice,
+          stripSellingPriceMinor: stripPrice,
+          isStripBased: isStrip,
+          stripsPerPack,
+          saleUnit,
+          saleQuantity: desiredSaleQty,
+          availableQuantity: item.availableQuantity,
+          quantity: desiredSaleQty * factor,
+          discountMajor: "",
+          scannedBarcode: item.barcode ?? undefined,
+          packageUnit:
+            saleUnit === "strip" ? "strip" : item.unitOfMeasurement || "box",
+          conversionFactor: factor,
+          isNearExpiry: item.isNearExpiry,
+          nearestEligibleBatch: item.nearestEligibleBatch,
+          eligibleBatches: item.eligibleBatches,
+        });
+      }
+    }
+    cartRef.current = next;
+    setCart(next);
+    setPrescriptionScanId(payload.prescriptionScanId);
     playScanBeep("success");
     scanRef.current?.focus();
   };
@@ -771,6 +930,7 @@ export default function PosView({
       { paymentMethod: "cash", amountMajor: "", referenceNumber: "" },
     ]);
     setNotes("");
+    setPrescriptionScanId(null);
     setInvoiceType("immediate");
     setDeliveryAssigneeId("");
     setDeliveryAddress("");
@@ -979,6 +1139,7 @@ export default function PosView({
                   discountReason: discountReason.trim() || undefined,
                   discountApprover: approver,
                   notes: notes.trim() || undefined,
+                  ...(prescriptionScanId ? { prescriptionScanId } : {}),
                   idempotencyKey,
                   items: cart.map((l) => ({
                     medicineId: l.medicineId,
@@ -1004,6 +1165,7 @@ export default function PosView({
                 return notify.apiError(res.error, { isCriticalMutation: true });
               }
               saleTxGuard.clearUnconfirmed();
+              posDraft.clearDraftOnSuccess();
               setLastReceipt(res.data.data);
               cartRef.current = [];
               setCart([]);
@@ -1067,6 +1229,7 @@ export default function PosView({
 
   return (
     <div className="mx-auto max-w-[1680px] space-y-4 p-4 lg:p-6">
+      <DraftRecoveryBanner draft={posDraft} />
       {/* A. Sales Invoice Header Card */}
       <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1095,6 +1258,7 @@ export default function PosView({
                 shift ? t("dashboard.shiftOpen") : t("pos.openShiftRequired")
               }
             />
+            <DraftStatusBadge status={posDraft.status} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1275,6 +1439,24 @@ export default function PosView({
                   {t("pos.aiImageSearch")}
                 </span>
               </AppButton>
+              {hasRxPermission && (
+                <AppButton
+                  type="button"
+                  data-testid="pos-scan-prescription-btn"
+                  variant={rxSubAccess.allowed ? "outline" : "ghost"}
+                  className="h-11"
+                  onClick={() =>
+                    rxSubAccess.allowed
+                      ? setPrescriptionModalOpen(true)
+                      : setRxUpgradeOpen(true)
+                  }
+                >
+                  <FiFileText className="size-4 text-main-color" />
+                  <span className="hidden sm:inline">
+                    {t("prescription.scanWithAi")}
+                  </span>
+                </AppButton>
+              )}
             </div>
 
             {lastGs1 && <GS1DataPreview parsed={lastGs1} compact />}
@@ -2461,6 +2643,30 @@ export default function PosView({
         branchId={activeBranchId}
         onConfirmCandidate={addImageCandidateToCart}
       />
+
+      {/* AI Prescription Scanner & Sales Preparation Modal (Subscription + Permission Gated) */}
+      <PrescriptionScanModal
+        open={prescriptionModalOpen}
+        onClose={() => {
+          setPrescriptionModalOpen(false);
+          window.setTimeout(() => scanRef.current?.focus(), 40);
+        }}
+        branchId={activeBranchId}
+        onConfirmToPos={addPrescriptionItemsToCart}
+      />
+
+      <Modal
+        open={rxUpgradeOpen}
+        onClose={() => setRxUpgradeOpen(false)}
+        title={t("prescription.scanWithAi")}
+        size="sm"
+      >
+        <FeatureUpgradeNotice
+          title={t("prescription.scanWithAi")}
+          reason={rxSubAccess.reason}
+          isOwner={isOwner}
+        />
+      </Modal>
 
       {/* Unknown Barcode Dialog */}
       <UnknownBarcodeDialog

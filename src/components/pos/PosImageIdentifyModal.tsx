@@ -6,7 +6,9 @@ import Modal from "@/components/shared/modal/Modal";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Money from "@/components/shared/money/Money";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
+import AIProcessingOverlay from "@/components/shared/ai-processing/AIProcessingOverlay";
 import { useT } from "@/i18n/LocaleProvider";
+import { useAiProcessing } from "@/hooks/useAiProcessing";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { compressInvoiceFile } from "@/lib/image-compress";
 import { posIdentifyImageAction } from "@/services/actions/sales.action";
@@ -37,6 +39,8 @@ export default function PosImageIdentifyModal({
 }) {
   const { t } = useT();
   const singleFlight = useSingleFlight();
+  const ai = useAiProcessing("medicine_image");
+  const lastFileRef = useRef<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -53,6 +57,7 @@ export default function PosImageIdentifyModal({
   useEffect(() => () => revokePreview(), []);
 
   const handleClose = () => {
+    ai.reset();
     revokePreview();
     setPreviewUrl(null);
     setErrorMsg(null);
@@ -80,15 +85,21 @@ export default function PosImageIdentifyModal({
       return;
     }
 
+    lastFileRef.current = rawFile;
+
     await singleFlight.run("pos-identify-image", async () => {
+      const runId = ai.start();
+      if (runId === null) return;
       setLoading(true);
       setErrorMsg(null);
       setResult(null);
       try {
         const compressed = await compressInvoiceFile(rawFile);
+        if (!ai.isCurrentRun(runId)) return;
         if (compressed.size > MAX_IMAGE_BYTES) {
           const msg = t("pos.aiImageTooLarge");
           setErrorMsg(msg);
+          ai.fail(runId, { status: 413, message: msg }, msg);
           notify.error(msg);
           return;
         }
@@ -102,13 +113,29 @@ export default function PosImageIdentifyModal({
         fd.append("file", compressed, compressed.name || "medicine.jpg");
         fd.append("branchId", branchId);
 
+        ai.enterServerPhase(runId);
         const res = await safeAction(() => posIdentifyImageAction(fd));
+        if (!ai.isCurrentRun(runId)) return;
         if (!res.ok) {
-          setErrorMsg(res.error.message || t("app.errorGeneric"));
+          const msg = res.error.message || t("app.errorGeneric");
+          setErrorMsg(msg);
+          ai.fail(
+            runId,
+            { status: res.error.status, message: msg },
+            t("app.errorGeneric"),
+          );
           notify.apiError(res.error);
           return;
         }
+        ai.complete(runId);
         setResult(res.data.data);
+      } catch (err) {
+        if (ai.isCurrentRun(runId)) {
+          const msg =
+            err instanceof Error ? err.message : t("app.errorGeneric");
+          setErrorMsg(msg);
+          ai.fail(runId, { status: 0, message: msg }, t("app.errorGeneric"));
+        }
       } finally {
         setLoading(false);
       }
@@ -121,6 +148,7 @@ export default function PosImageIdentifyModal({
       onClose={handleClose}
       title={t("pos.aiImageTitle")}
       size="lg"
+      preventClose={loading || ai.state.isActive}
     >
       <div className="space-y-4">
         <p className="text-xs text-muted-foreground">{t("pos.aiImageHint")}</p>
@@ -154,16 +182,42 @@ export default function PosImageIdentifyModal({
           )}
         </div>
 
-        {errorMsg && !loading && (
-          <div
-            role="alert"
-            data-testid="pos-image-error"
-            className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs font-medium text-destructive"
-          >
-            <FiAlertTriangle className="mt-0.5 size-4 shrink-0" />
-            <span>{errorMsg}</span>
+        {(ai.state.isActive ||
+          ai.state.status === "failed" ||
+          ai.state.status === "timed_out") && (
+          <div data-testid={ai.state.isActive ? "pos-image-loading" : "pos-image-error"}>
+            <AIProcessingOverlay
+              operationType="medicine_image"
+              title={t("ai.img.title")}
+              description={t("ai.img.description")}
+              state={ai.state}
+              stages={ai.stages}
+              cancellable
+              onCancel={() => {
+                ai.cancel();
+                setLoading(false);
+              }}
+              onRetry={() => {
+                if (lastFileRef.current) void handleFile(lastFileRef.current);
+              }}
+              onDismiss={() => ai.reset()}
+            />
           </div>
         )}
+
+        {errorMsg &&
+          !loading &&
+          ai.state.status !== "failed" &&
+          ai.state.status !== "timed_out" && (
+            <div
+              role="alert"
+              data-testid="pos-image-error"
+              className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs font-medium text-destructive"
+            >
+              <FiAlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
 
         {result && (
           <div className="space-y-3">

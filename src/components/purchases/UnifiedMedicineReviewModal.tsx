@@ -76,10 +76,12 @@ function getCatalogId(c: ReferenceCatalogEntry | OcrCatalogMatch): string {
 
 function UnifiedMedicineReviewForm({
   request,
+  isOwner = false,
   onClose,
   onConfirmed,
 }: {
   request: UnifiedReviewRequest;
+  isOwner?: boolean;
   onClose: () => void;
   onConfirmed: (
     medicine: Medicine,
@@ -736,6 +738,7 @@ function UnifiedMedicineReviewForm({
             value={scannerPricing}
             onChange={setScannerPricing}
             showErrors={pricingSubmitted}
+            showRank={isOwner}
           />
           <div>
             <label className="mb-1 block text-xs font-semibold">
@@ -815,11 +818,13 @@ function UnifiedMedicineReviewForm({
 export default function UnifiedMedicineReviewModal({
   open,
   request,
+  isOwner = false,
   onClose,
   onConfirmed,
 }: {
   open: boolean;
   request: UnifiedReviewRequest | null;
+  isOwner?: boolean;
   onClose: () => void;
   onConfirmed: (
     medicine: Medicine,
@@ -843,6 +848,7 @@ export default function UnifiedMedicineReviewModal({
         <UnifiedMedicineReviewForm
           key={formKey}
           request={request}
+          isOwner={isOwner}
           onClose={onClose}
           onConfirmed={onConfirmed}
         />

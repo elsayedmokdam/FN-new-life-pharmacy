@@ -18,6 +18,14 @@ export async function updatePlanAction(id: string, payload: UpdatePlanPayload) {
   return $SERVICE_REPOSITORY.Subscriptions.updatePlan(id, payload);
 }
 
+export async function syncPlanSubscribersAction(
+  id: string,
+  payload: { confirm: true; reason?: string },
+) {
+  if (!isObjectId(id)) return invalidIdResult();
+  return $SERVICE_REPOSITORY.Subscriptions.syncPlanSubscribers(id, payload);
+}
+
 export async function getMySubscriptionAction() {
   return $SERVICE_REPOSITORY.Subscriptions.getMySubscription();
 }

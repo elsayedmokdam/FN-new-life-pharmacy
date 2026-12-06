@@ -7,6 +7,7 @@ import DataTable, { Column } from "@/components/shared/data-table/DataTable";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
 import SearchInput from "@/components/shared/search-input/SearchInput";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
+import MedicineRankBadge from "@/components/shared/medicine-rank-badge/MedicineRankBadge";
 import Money from "@/components/shared/money/Money";
 import Modal from "@/components/shared/modal/Modal";
 import AppForm from "@/components/shared/app-form/AppForm";
@@ -392,6 +393,21 @@ export default function InventoryView({
             header: t("inventory.stockValue"),
             cell: (r: StockRow) => <Money minor={r.inventoryValueMinor} />,
           },
+          {
+            key: "rank",
+            header: t("rank.label"),
+            cell: (r: StockRow) =>
+              r.activeDiscountRank ? (
+                <MedicineRankBadge
+                  rank={r.activeDiscountRank}
+                  discountPctBps={r.activeWeightedDiscountPctBps}
+                  showPercent
+                  compact
+                />
+              ) : (
+                <span className="text-xs text-muted-foreground">—</span>
+              ),
+          },
         ]
       : []),
     {
@@ -469,6 +485,21 @@ export default function InventoryView({
             key: "cost",
             header: t("inventory.avgCost"),
             cell: (b: BatchRow) => <Money minor={b.effectiveUnitCostMinor} />,
+          },
+          {
+            key: "rank",
+            header: t("rank.label"),
+            cell: (b: BatchRow) =>
+              b.purchaseDiscountRank ? (
+                <MedicineRankBadge
+                  rank={b.purchaseDiscountRank}
+                  discountPctBps={b.purchaseDiscountPctBps}
+                  showPercent
+                  compact
+                />
+              ) : (
+                <span className="text-xs text-muted-foreground">—</span>
+              ),
           },
         ]
       : []),

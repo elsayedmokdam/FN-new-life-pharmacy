@@ -7,11 +7,13 @@ import { getCashCollectionsService } from "./getCashCollections.service";
 import { createSubscriptionService } from "./createSubscription.service";
 import { renewSubscriptionService } from "./renewSubscription.service";
 import { setSubscriptionStatusService } from "./setSubscriptionStatus.service";
+import { syncPlanSubscribersService } from "./syncPlanSubscribers.service";
 
 export const SubscriptionsRepo = {
   getPlans: getPlansService,
   createPlan: createPlanService,
   updatePlan: updatePlanService,
+  syncPlanSubscribers: syncPlanSubscribersService,
   getMySubscription: getMySubscriptionService,
   getSubscriptions: getSubscriptionsService,
   getCashCollections: getCashCollectionsService,

@@ -50,6 +50,7 @@ const DEFAULT_PERMS: StaffPermissions = {
   canApprovePurchaseReturns: false,
   canAccessPos: true,
   canCreateSales: true,
+  canUseAiPrescriptionScanner: true,
   canRecordMultiMethodPayments: true,
   canApproveDiscounts: false,
   canApproveReturns: false,
@@ -112,6 +113,7 @@ const PERMISSION_GROUPS: Array<{
     keys: [
       "canAccessPos",
       "canCreateSales",
+      "canUseAiPrescriptionScanner",
       "canRecordMultiMethodPayments",
       "canApplyDiscounts",
       "canApproveDiscounts",
@@ -275,7 +277,10 @@ export default function StaffView({
         branchIds: selectedBranches,
         permissions,
       });
-      if (!res.ok) return notify.apiError(res.error);
+      if (!res.ok) {
+        notify.apiError(res.error);
+        return false;
+      }
       notify.success(t("app.createdSuccess"));
     } else if (modal) {
       const res = await updateStaffAction(modal._id, {
@@ -285,11 +290,15 @@ export default function StaffView({
         branchIds: selectedBranches,
         permissions,
       });
-      if (!res.ok) return notify.apiError(res.error);
+      if (!res.ok) {
+        notify.apiError(res.error);
+        return false;
+      }
       notify.success(t("app.updatedSuccess"));
     }
     setModal(null);
     refresh();
+    return true;
   };
 
   const onToggleStatus = async (m: StaffMember) => {
@@ -498,6 +507,10 @@ export default function StaffView({
           <AppForm
             key={modal === "create" ? "create-staff" : modal._id}
             schema={modal === "create" ? createSchema : updateSchema}
+            draft={{
+              formType: "staff_member",
+              draftId: modal === "create" ? "new" : `edit_${modal._id}`,
+            }}
             defaultValues={
               modal === "create"
                 ? {

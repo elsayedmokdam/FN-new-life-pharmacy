@@ -10,6 +10,11 @@ import {
   updatePharmacyProfileService,
   uploadPharmacyLogoService,
 } from "./pharmacyProfile.service";
+import {
+  getPlatformContactService,
+  getPublicSignInContactService,
+  updatePlatformContactService,
+} from "./platformContact.service";
 
 export const SettingsRepo = {
   getProfile: getPharmacyProfileService,
@@ -22,4 +27,7 @@ export const SettingsRepo = {
   updateInventory: updateInventorySettingsService,
   getPlatform: getPlatformSettingsService,
   updatePlatform: updatePlatformSettingsService,
+  getPublicSignInContact: getPublicSignInContactService,
+  getPlatformContact: getPlatformContactService,
+  updatePlatformContact: updatePlatformContactService,
 };

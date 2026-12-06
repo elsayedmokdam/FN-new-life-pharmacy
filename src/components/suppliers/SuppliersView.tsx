@@ -78,15 +78,22 @@ export default function SuppliersView({
     };
     if (modal === "create") {
       const res = await createSupplierAction(payload);
-      if (!res.ok) return notify.apiError(res.error);
+      if (!res.ok) {
+        notify.apiError(res.error);
+        return false;
+      }
       notify.success(t("app.createdSuccess"));
     } else if (modal) {
       const res = await updateSupplierAction(modal._id, payload);
-      if (!res.ok) return notify.apiError(res.error);
+      if (!res.ok) {
+        notify.apiError(res.error);
+        return false;
+      }
       notify.success(t("app.updatedSuccess"));
     }
     setModal(null);
     refresh();
+    return true;
   };
 
   const onToggleStatus = (s: Supplier) => {
@@ -217,6 +224,10 @@ export default function SuppliersView({
           <AppForm
             key={modal === "create" ? "create-sup" : modal._id}
             schema={schema}
+            draft={{
+              formType: "supplier",
+              draftId: modal === "create" ? "new" : `edit_${modal._id}`,
+            }}
             defaultValues={
               modal === "create"
                 ? { name: "", phone: "", email: "", address: "", notes: "" }

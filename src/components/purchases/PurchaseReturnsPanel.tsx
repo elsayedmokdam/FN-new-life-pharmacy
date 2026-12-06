@@ -10,7 +10,10 @@ import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
 import ReasonDialog from "@/components/shared/modal/ReasonDialog";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
+import DraftRecoveryBanner from "@/components/shared/draft/DraftRecoveryBanner";
+import DraftStatusBadge from "@/components/shared/draft/DraftStatusBadge";
 import { useT } from "@/i18n/LocaleProvider";
+import { useAutoSaveDraft } from "@/hooks/useAutoSaveDraft";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -69,6 +72,25 @@ export default function PurchaseReturnsPanel({
   const [returnQtys, setReturnQtys] = useState<Record<string, number>>({});
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const prDraft = useAutoSaveDraft({
+    formType: "purchase_return",
+    draftId: "new",
+    branchId: selectedBranchId || null,
+    data: { invoiceNumber, returnQtys, reason },
+    isDirty:
+      Boolean(invoiceNumber.trim()) ||
+      Boolean(reason.trim()) ||
+      Object.values(returnQtys).some((q) => q > 0),
+    enabled: createOpen,
+    onRestore: (saved) => {
+      if (typeof saved.invoiceNumber === "string")
+        setInvoiceNumber(saved.invoiceNumber);
+      if (saved.returnQtys && typeof saved.returnQtys === "object")
+        setReturnQtys(saved.returnQtys);
+      if (typeof saved.reason === "string") setReason(saved.reason);
+    },
+  });
 
   const loadReturns = (nextPage = page) => {
     startTransition(async () => {
@@ -165,6 +187,7 @@ export default function PurchaseReturnsPanel({
         return notify.apiError(res.error, { isCriticalMutation: true });
       }
       prTxGuard.clearUnconfirmed();
+      prDraft.clearDraftOnSuccess();
       notify.success(t("purchaseReturn.createdSuccess"));
       invalidateAfterMutation("purchase_return_mutated");
       setCreateOpen(false);
@@ -354,6 +377,10 @@ export default function PurchaseReturnsPanel({
         title={t("purchaseReturn.newReturn")}
         size="lg"
       >
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <DraftRecoveryBanner draft={prDraft} className="flex-1" />
+          <DraftStatusBadge status={prDraft.status} />
+        </div>
         {!verified ? (
           <form onSubmit={handleVerify} className="space-y-4">
             <p className="text-xs text-muted-foreground">

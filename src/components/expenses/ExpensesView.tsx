@@ -172,7 +172,10 @@ export default function ExpensesView({
       };
     }
     const res = await createExpenseAction(payload);
-    if (!res.ok) return notify.apiError(res.error);
+    if (!res.ok) {
+      notify.apiError(res.error);
+      return false;
+    }
     notify.success(t("app.createdSuccess"));
     invalidateAfterMutation("expense_mutated");
     setCreateOpen(false);
@@ -180,15 +183,16 @@ export default function ExpensesView({
     setOtherDescInput("");
     setReceiptFile(null);
     refreshExpenses(1);
+    return true;
   };
 
   const onEditExpense = async (values: any) => {
-    if (!editing) return;
+    if (!editing) return false;
     const isOther = isOtherCategory(values.categoryId);
     const trimmedOther = editOtherDescInput.trim();
     if (isOther && trimmedOther.length < 3) {
       notify.error(t("expense.otherDescriptionRequired"));
-      return;
+      return false;
     }
     const res = await updateExpenseAction(editing._id, {
       categoryId: values.categoryId,
@@ -197,13 +201,17 @@ export default function ExpensesView({
       description: String(values.description ?? "").trim(),
       otherDescription: isOther ? trimmedOther : "",
     });
-    if (!res.ok) return notify.apiError(res.error);
+    if (!res.ok) {
+      notify.apiError(res.error);
+      return false;
+    }
     notify.success(t("app.updatedSuccess"));
     invalidateAfterMutation("expense_mutated");
     setEditing(null);
     setEditCatId("");
     setEditOtherDescInput("");
     refreshExpenses();
+    return true;
   };
 
   const onVoidConfirm = async (reason: string) => {
@@ -530,6 +538,11 @@ export default function ExpensesView({
       >
         <AppForm
           schema={createSchema}
+          draft={{
+            formType: "expense",
+            draftId: "new",
+            branchId: selectedBranchId || branches[0]?._id || null,
+          }}
           defaultValues={{
             branchId: selectedBranchId || branches[0]?._id || "",
             categoryId: "",
@@ -618,6 +631,11 @@ export default function ExpensesView({
           <AppForm
             key={editing._id}
             schema={editSchema}
+            draft={{
+              formType: "expense",
+              draftId: `edit_${editing._id}`,
+              branchId: selectedBranchId || null,
+            }}
             defaultValues={{
               categoryId: editing.categoryId?._id ?? "",
               amountMajor: minorToInput(editing.amountMinor),

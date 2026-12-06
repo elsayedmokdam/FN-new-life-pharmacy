@@ -30,7 +30,7 @@ export default async function StaffDailyClosingPage() {
       <PageHeader
         icon={<FiDollarSign className="size-5" />}
         title={t("closing.title")}
-        subtitle={t("closing.subtitle")}
+        // subtitle={t("closing.subtitle")}
       />
       <DailyClosingView
         initialBranchId={activeBranchId}

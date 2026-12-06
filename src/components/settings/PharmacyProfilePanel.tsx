@@ -11,7 +11,10 @@ import {
   FiUpload,
 } from "react-icons/fi";
 import AppButton from "@/components/shared/app-button/AppButton";
+import DraftRecoveryBanner from "@/components/shared/draft/DraftRecoveryBanner";
+import DraftStatusBadge from "@/components/shared/draft/DraftStatusBadge";
 import { useT } from "@/i18n/LocaleProvider";
+import { useAutoSaveDraft } from "@/hooks/useAutoSaveDraft";
 import { useAppDispatch, useAppSelector } from "@/redux/store/hooks";
 import { setPharmacyProfile } from "@/redux/store/slices/userSlice";
 import {
@@ -93,6 +96,23 @@ export default function PharmacyProfilePanel({
   const [uploadingLogo, startLogo] = useTransition();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const baselineForm = toFormState(savedSnapshot ?? currentProfile);
+  const profileDirty =
+    JSON.stringify(form) !== JSON.stringify(baselineForm);
+
+  const profileDraft = useAutoSaveDraft({
+    formType: "pharmacy_profile",
+    draftId: "tenant_profile",
+    data: form,
+    isDirty: profileDirty,
+    enabled: canEdit,
+    onRestore: (saved) => {
+      if (saved && typeof saved === "object") {
+        setForm((prev) => ({ ...prev, ...saved }));
+      }
+    },
+  });
+
   const logoSrc = localPreview || currentProfile?.logoUrl || null;
 
   const handleField = (key: keyof typeof form, value: string) => {
@@ -137,6 +157,7 @@ export default function PharmacyProfilePanel({
       );
       if (!res.ok) return notify.apiError(res.error);
       const updated = res.data.data;
+      profileDraft.clearDraftOnSuccess();
       setSavedSnapshot(updated);
       setForm(toFormState(updated));
       dispatch(setPharmacyProfile(updated));
@@ -211,6 +232,7 @@ export default function PharmacyProfilePanel({
       const res = await safeAction(() => deletePharmacyLogoAction());
       if (!res.ok) return notify.apiError(res.error);
       const updated = res.data.data;
+      profileDraft.clearDraftOnSuccess();
       setSavedSnapshot(updated);
       setLocalPreview(null);
       dispatch(setPharmacyProfile(updated));
@@ -221,6 +243,12 @@ export default function PharmacyProfilePanel({
 
   return (
     <div className="max-w-3xl space-y-5">
+      {canEdit && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <DraftRecoveryBanner draft={profileDraft} className="flex-1" />
+          <DraftStatusBadge status={profileDraft.status} />
+        </div>
+      )}
       {!canEdit && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300">
           {t("pharmacyProfile.readOnlyNotice")}

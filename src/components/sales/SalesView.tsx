@@ -25,7 +25,10 @@ import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
 import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
+import DraftRecoveryBanner from "@/components/shared/draft/DraftRecoveryBanner";
+import DraftStatusBadge from "@/components/shared/draft/DraftStatusBadge";
 import { useT } from "@/i18n/LocaleProvider";
+import { useAutoSaveDraft } from "@/hooks/useAutoSaveDraft";
 import { useCachedQuery } from "@/hooks/useCachedQuery";
 import { usePreservedState, useScrollRestoration } from "@/hooks/usePreservedState";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
@@ -116,6 +119,32 @@ export default function SalesView({
   >("cash");
   const [refundOverrideReason, setRefundOverrideReason] = useState("");
   const [submittingReturn, startReturn] = useTransition();
+
+  const returnDraft = useAutoSaveDraft({
+    formType: "sales_return",
+    draftId: returnTarget?._id ?? "none",
+    branchId: selectedBranchId || null,
+    data: {
+      returnLines,
+      returnReason,
+      refundMethod,
+      refundOverrideReason,
+    },
+    isDirty:
+      Boolean(returnReason.trim()) ||
+      Boolean(refundOverrideReason.trim()) ||
+      Object.values(returnLines).some((l) => l.qty > 0),
+    enabled: Boolean(returnTarget),
+    onRestore: (saved) => {
+      if (saved.returnLines && typeof saved.returnLines === "object")
+        setReturnLines(saved.returnLines);
+      if (typeof saved.returnReason === "string")
+        setReturnReason(saved.returnReason);
+      if (saved.refundMethod) setRefundMethod(saved.refundMethod);
+      if (typeof saved.refundOverrideReason === "string")
+        setRefundOverrideReason(saved.refundOverrideReason);
+    },
+  });
 
   // Search Returnable Sales Modal (by Medicine / Barcode / Invoice # / Phone / Date)
   const [returnSearchOpen, setReturnSearchOpen] = useState(false);
@@ -488,6 +517,7 @@ export default function SalesView({
               return notify.apiError(res.error, { isCriticalMutation: true });
             }
             returnTxGuard.clearUnconfirmed();
+            returnDraft.clearDraftOnSuccess();
             returnIdempotencyKeyRef.current = makeIdempotencyKey("ret");
             notify.success(t("return.success"));
             invalidateAfterMutation("sales_return_created");
@@ -1039,6 +1069,10 @@ export default function SalesView({
 
             return (
               <form onSubmit={submitReturn} className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <DraftRecoveryBanner draft={returnDraft} className="flex-1" />
+                  <DraftStatusBadge status={returnDraft.status} />
+                </div>
                 {eligibleItems.length === 0 ? (
                   <p className="rounded-xl border border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
                     {t("return.noReturnableItems")}

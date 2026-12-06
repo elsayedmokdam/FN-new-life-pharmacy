@@ -77,6 +77,20 @@ export type PurchaseStatus =
 export type PurchaseSource = "manual" | "ocr";
 export type DiscountType = "percent" | "amount";
 export type StockStatus = "in_stock" | "low_stock" | "out_of_stock";
+export type MedicineDiscountRank = "diamond" | "gold" | "silver" | "bronze";
+export type PrescriptionScanStatus =
+  | "processing"
+  | "ready_for_review"
+  | "reviewed"
+  | "confirmed_to_pos"
+  | "invoiced"
+  | "failed"
+  | "discarded";
+export type PrescriptionItemMatchStatus =
+  | "available"
+  | "out_of_stock"
+  | "not_found"
+  | "needs_review";
 export type BatchStatus = "active" | "depleted" | "expired" | "reset";
 export type StockMovementType =
   | "purchase_in"

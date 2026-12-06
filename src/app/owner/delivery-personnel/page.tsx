@@ -21,7 +21,7 @@ export default async function DeliveryPersonnelPage() {
       <PageHeader
         icon={<FiTruck className="size-5" />}
         title={t("delivery.personnelTitle")}
-        subtitle={t("delivery.personnelSubtitle")}
+        // subtitle={t("delivery.personnelSubtitle")}
       />
       {!res.ok ? (
         <div className="p-6">

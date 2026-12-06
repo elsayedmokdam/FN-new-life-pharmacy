@@ -18,6 +18,7 @@ import ReferenceCatalogPanel from "./ReferenceCatalogPanel";
 import SearchInput from "@/components/shared/search-input/SearchInput";
 import FilterSelect from "@/components/shared/filter-select/FilterSelect";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
+import MedicineRankBadge from "@/components/shared/medicine-rank-badge/MedicineRankBadge";
 import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
@@ -208,16 +209,23 @@ export default function MedicinesView({
 
     if (modal === "create") {
       const res = await createMedicineAction(payload);
-      if (!res.ok) return notify.apiError(res.error);
+      if (!res.ok) {
+        notify.apiError(res.error);
+        return false;
+      }
       notify.success(t("app.createdSuccess"));
     } else if (modal) {
       const res = await updateMedicineAction(modal._id, payload);
-      if (!res.ok) return notify.apiError(res.error);
+      if (!res.ok) {
+        notify.apiError(res.error);
+        return false;
+      }
       notify.success(t("app.updatedSuccess"));
     }
     setModal(null);
     setPrefilledScan(null);
     refresh();
+    return true;
   };
 
   const onToggleArchive = async (m: Medicine) => {
@@ -377,6 +385,25 @@ export default function MedicinesView({
                 className="text-muted-foreground"
               />
             ),
+          },
+        ]
+      : []),
+    ...(role === "owner"
+      ? [
+          {
+            key: "discountRank",
+            header: t("rank.label"),
+            cell: (m: Medicine) =>
+              m.discountRank ? (
+                <MedicineRankBadge
+                  rank={m.discountRank}
+                  discountPctBps={m.effectiveDiscountPctBps}
+                  showPercent
+                  compact
+                />
+              ) : (
+                <span className="text-xs text-muted-foreground">—</span>
+              ),
           },
         ]
       : []),
@@ -595,6 +622,10 @@ export default function MedicinesView({
                   : modal._id
               }
               schema={schema}
+              draft={{
+                formType: "medicine",
+                draftId: modal === "create" ? "new" : `edit_${modal._id}`,
+              }}
               defaultValues={
                 modal === "create"
                   ? {

@@ -18,7 +18,10 @@ import Money from "@/components/shared/money/Money";
 import AppButton from "@/components/shared/app-button/AppButton";
 import Modal from "@/components/shared/modal/Modal";
 import UnconfirmedTransactionAlert from "@/components/network/UnconfirmedTransactionAlert";
+import DraftRecoveryBanner from "@/components/shared/draft/DraftRecoveryBanner";
+import DraftStatusBadge from "@/components/shared/draft/DraftStatusBadge";
 import { useT } from "@/i18n/LocaleProvider";
+import { useAutoSaveDraft } from "@/hooks/useAutoSaveDraft";
 import { useSingleFlight } from "@/hooks/useSingleFlight";
 import { useTransactionGuard } from "@/hooks/useTransactionGuard";
 import { useCachedQuery } from "@/hooks/useCachedQuery";
@@ -88,6 +91,30 @@ export default function CustomersView({
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
   const [history, setHistory] = useState<CustomerSalesHistory | null>(null);
+
+  const customerDraft = useAutoSaveDraft({
+    formType: "customer",
+    draftId:
+      modal === "create"
+        ? "new"
+        : modal && typeof modal === "object"
+          ? `edit_${modal._id}`
+          : "none",
+    data: { phone, name, customerType, address, notes },
+    isDirty:
+      Boolean(phone.trim()) ||
+      Boolean(name.trim()) ||
+      Boolean(address.trim()) ||
+      Boolean(notes.trim()),
+    enabled: Boolean(modal),
+    onRestore: (saved) => {
+      if (typeof saved.phone === "string") setPhone(saved.phone);
+      if (typeof saved.name === "string") setName(saved.name);
+      if (saved.customerType) setCustomerType(saved.customerType);
+      if (typeof saved.address === "string") setAddress(saved.address);
+      if (typeof saved.notes === "string") setNotes(saved.notes);
+    },
+  });
 
   // Ledger (Account Statement) modal
   const [ledger, setLedger] = useState<CustomerLedgerPayload | null>(null);
@@ -225,6 +252,7 @@ export default function CustomersView({
                   : null;
             if (!res) return;
             if (!res.ok) return notify.apiError(res.error);
+            customerDraft.clearDraftOnSuccess();
             notify.success(
               modal === "create"
                 ? t("app.createdSuccess")
@@ -529,6 +557,10 @@ export default function CustomersView({
         }
       >
         <form onSubmit={onSave} className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <DraftRecoveryBanner draft={customerDraft} className="flex-1" />
+            <DraftStatusBadge status={customerDraft.status} />
+          </div>
           {modal !== "create" && modal?.customerCode && (
             <div className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
               {t("customer.code")}:{" "}
