@@ -8,6 +8,13 @@ import { getLowStockAlertsService } from "./getLowStockAlerts.service";
 import { getExpiryAlertsService } from "./getExpiryAlerts.service";
 import { getDeadStockAlertsService } from "./getDeadStockAlerts.service";
 import {
+  getForecastsService,
+  getForecastSummaryService,
+  getMedicineForecastDetailService,
+  recalculateForecastsService,
+  updateMedicineForecastSettingsService,
+} from "./forecasting.service";
+import {
   approveTransferService,
   completeTransferService,
   getTransfersService,
@@ -26,6 +33,11 @@ export const InventoryRepo = {
   getLowStockAlerts: getLowStockAlertsService,
   getExpiryAlerts: getExpiryAlertsService,
   getDeadStockAlerts: getDeadStockAlertsService,
+  getForecasts: getForecastsService,
+  getForecastSummary: getForecastSummaryService,
+  getMedicineForecastDetail: getMedicineForecastDetailService,
+  recalculateForecasts: recalculateForecastsService,
+  updateMedicineForecastSettings: updateMedicineForecastSettingsService,
   getTransfers: getTransfersService,
   requestTransfer: requestTransferService,
   approveTransfer: approveTransferService,

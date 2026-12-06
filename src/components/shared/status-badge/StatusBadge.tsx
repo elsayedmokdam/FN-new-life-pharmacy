@@ -130,6 +130,16 @@ const STYLES: Record<string, string> = {
   bonus: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
   deduction: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
   reversed: "bg-muted text-muted-foreground border-border",
+
+  // Predictive inventory forecasting alerts & data quality
+  normal:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  approaching_low:
+    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  insufficient_data:
+    "bg-muted text-muted-foreground border-border",
+  no_demand:
+    "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
 };
 
 export default function StatusBadge({

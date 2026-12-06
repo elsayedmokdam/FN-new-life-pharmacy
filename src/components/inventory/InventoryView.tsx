@@ -34,7 +34,6 @@ import {
   getDeadStockAlertsAction,
   getExpiryAlertsAction,
   getInventoryAction,
-  getLowStockAlertsAction,
   getMovementsAction,
   resetInventoryAction,
   updateStockThresholdAction,
@@ -50,6 +49,7 @@ import type {
   StockRow,
 } from "@/services/types/inventory_interface";
 import type { StockAdjustmentType } from "@/services/types/enums";
+import PredictiveAlertsPanel from "./PredictiveAlertsPanel";
 
 const COMPONENTS = { input: AppInput, select: AppSelectOptions };
 
@@ -63,8 +63,11 @@ export default function InventoryView({
   canAdjust: boolean;
 }) {
   const { t, locale } = useT();
+  const profile = useAppSelector((s) => s.user.profile);
   const branches = useAppSelector((s) => s.user.branches);
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
+  const canViewAlerts =
+    isOwner || Boolean(profile?.permissions?.canViewStockAlerts);
 
   useScrollRestoration("inventory");
 
@@ -167,21 +170,6 @@ export default function InventoryView({
     },
   });
 
-  const lowStockQuery = useCachedQuery<StockRow[]>({
-    domain: "inventory:low",
-    params: { branchId: selectedBranchId || undefined },
-    tags: ["inventory"],
-    staleTimeMs: 60_000,
-    gcTimeMs: 300_000,
-    enabled: tab === "low" && isOwner,
-    fetcher: async () => {
-      const res = await getLowStockAlertsAction({
-        branchId: selectedBranchId || undefined,
-      });
-      return res.ok ? { ok: true, data: res.data.data } : res;
-    },
-  });
-
   const expiryQuery = useCachedQuery<ExpiryAlertsPayload>({
     domain: "inventory:expiry",
     params: { days: 90, branchId: selectedBranchId || undefined },
@@ -218,7 +206,6 @@ export default function InventoryView({
   const stock = stockQuery.data ?? initialStock;
   const batches = batchesQuery.data ?? null;
   const movements = movementsQuery.data ?? null;
-  const lowStock = lowStockQuery.data ?? null;
   const expiry = expiryQuery.data ?? null;
   const dead = deadQuery.data ?? null;
   const pending =
@@ -227,7 +214,6 @@ export default function InventoryView({
     stockQuery.isRefreshing ||
     batchesQuery.isLoading ||
     movementsQuery.isLoading ||
-    lowStockQuery.isLoading ||
     expiryQuery.isLoading ||
     deadQuery.isLoading;
 
@@ -573,10 +559,12 @@ export default function InventoryView({
   const tabs: Array<{ value: typeof tab; label: string }> = [
     { value: "stock", label: t("inventory.stockTab") },
     { value: "batches", label: t("inventory.batchesTab") },
+    ...(canViewAlerts
+      ? [{ value: "low" as const, label: t("inventory.lowStockTab") }]
+      : []),
     ...(isOwner
       ? [
           { value: "movements" as const, label: t("inventory.movementsTab") },
-          { value: "low" as const, label: t("inventory.lowStockTab") },
           { value: "expiry" as const, label: t("inventory.expiryTab") },
           { value: "dead" as const, label: t("inventory.deadStockTab") },
         ]
@@ -653,13 +641,8 @@ export default function InventoryView({
         </div>
       )}
 
-      {tab === "low" && isOwner && (
-        <DataTable
-          columns={stockColumns}
-          rows={lowStock ?? []}
-          rowKey={(r) => r._id}
-          loading={pending || !lowStock}
-        />
+      {tab === "low" && canViewAlerts && (
+        <PredictiveAlertsPanel isOwner={isOwner} />
       )}
 
       {tab === "expiry" && isOwner && (

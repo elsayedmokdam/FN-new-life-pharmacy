@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import {
   FiAlertTriangle,
+  FiArrowRight,
   FiBox,
   FiDollarSign,
   FiMapPin,
@@ -23,7 +25,7 @@ import {
   usePreservedState,
   useScrollRestoration,
 } from "@/hooks/usePreservedState";
-import { formatDateTime } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { usePharmacyBranding } from "@/hooks/usePharmacyBranding";
 import { useAppSelector } from "@/redux/store/hooks";
 import { getOwnerDashboardAction } from "@/services/actions/dashboard.action";
@@ -276,6 +278,126 @@ export default function OwnerDashboardView({
           )}
         </div>
       </div>
+
+      {/* Dedicated Predictive Inventory Alerts Section */}
+      {data.analytics.predictiveAlerts && (
+        <div className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
+                <FiAlertTriangle className="size-4 text-amber-500" />
+                {t("forecast.dashboardSectionTitle")}
+              </h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t("forecast.subtitle")}
+              </p>
+            </div>
+            <Link
+              href="/owner/inventory"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-main-color hover:bg-muted"
+            >
+              <span>{t("forecast.viewAllForecasts")}</span>
+              <FiArrowRight className="size-3.5 rtl:rotate-180" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
+            <div className="rounded-xl bg-red-500/15 p-3 text-red-700 dark:text-red-300">
+              <div>{t("status.out_of_stock")}</div>
+              <div className="num mt-1 text-xl font-extrabold">
+                {data.analytics.predictiveAlerts.counts.outOfStock}
+              </div>
+            </div>
+            <div className="rounded-xl bg-red-500/10 p-3 text-red-700 dark:text-red-300">
+              <div>{t("status.critical")}</div>
+              <div className="num mt-1 text-xl font-extrabold">
+                {data.analytics.predictiveAlerts.counts.critical}
+              </div>
+            </div>
+            <div className="rounded-xl bg-amber-500/15 p-3 text-amber-800 dark:text-amber-300">
+              <div>{t("status.warning")}</div>
+              <div className="num mt-1 text-xl font-extrabold">
+                {data.analytics.predictiveAlerts.counts.warning}
+              </div>
+            </div>
+            <div className="rounded-xl bg-sky-500/15 p-3 text-sky-700 dark:text-sky-300">
+              <div>{t("status.approaching_low")}</div>
+              <div className="num mt-1 text-xl font-extrabold">
+                {data.analytics.predictiveAlerts.counts.approachingLow}
+              </div>
+            </div>
+            <div className="rounded-xl bg-teal-500/15 p-3 text-teal-700 dark:text-teal-300">
+              <div>{t("forecast.filterNeedsReorder")}</div>
+              <div className="num mt-1 text-xl font-extrabold">
+                {data.analytics.predictiveAlerts.counts.needsReorder}
+              </div>
+            </div>
+          </div>
+
+          {data.analytics.predictiveAlerts.urgentItems.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-start text-xs">
+                <thead>
+                  <tr className="border-b border-border text-muted-foreground">
+                    <th className="py-2 text-start">{t("pos.medicine")}</th>
+                    <th className="py-2 text-start">{t("purchase.branch")}</th>
+                    <th className="py-2 text-end">
+                      {t("forecast.sellableStock")}
+                    </th>
+                    <th className="py-2 text-end">{t("forecast.avgDaily")}</th>
+                    <th className="py-2 text-end">
+                      {t("forecast.estDaysRemaining")}
+                    </th>
+                    <th className="py-2 text-end">
+                      {t("forecast.estStockoutDate")}
+                    </th>
+                    <th className="py-2 text-end">
+                      {t("forecast.suggestedReorder")}
+                    </th>
+                    <th className="py-2 text-end">
+                      {t("forecast.alertLevel")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {data.analytics.predictiveAlerts.urgentItems.map((it) => (
+                    <tr key={`${it.branchId}:${it.medicineId}`}>
+                      <td className="py-2 font-semibold">
+                        {it.medicine?.brandName || "—"}
+                      </td>
+                      <td className="py-2 text-muted-foreground">
+                        {it.branch?.name || "—"}
+                      </td>
+                      <td className="num py-2 text-end font-semibold">
+                        {it.availableSellableStock}
+                      </td>
+                      <td className="num py-2 text-end">{it.avgDailySales}</td>
+                      <td className="num py-2 text-end font-bold">
+                        {it.predictedDaysRemaining !== null
+                          ? `~${it.predictedDaysRemaining} ${t("forecast.daysUnit")}`
+                          : "—"}
+                      </td>
+                      <td className="py-2 text-end text-muted-foreground">
+                        {it.predictedStockoutDate
+                          ? formatDate(it.predictedStockoutDate, locale)
+                          : "—"}
+                      </td>
+                      <td className="num py-2 text-end font-bold text-main-color">
+                        {it.suggestedReorderUnits > 0
+                          ? `${it.suggestedReorderUnits}${it.leadTimeApproximate ? " ~" : ""}`
+                          : "—"}
+                      </td>
+                      <td className="py-2 text-end">
+                        <StatusBadge value={it.alertLevel} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

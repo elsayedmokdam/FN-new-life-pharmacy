@@ -66,14 +66,26 @@ export interface BusinessSettings {
   shiftLateGraceMinutes?: number;
 }
 
+export interface ForecastingSettings {
+  analysisPeriodDays?: number;
+  approachingLowDays?: number;
+  warningDays?: number;
+  criticalDays?: number;
+  weights?: number[];
+  defaultLeadTimeDays?: number | null;
+  defaultSafetyStockDays?: number;
+  defaultReorderCoverageDays?: number;
+}
+
 export interface InventorySettings {
-  defaultMinStockThreshold: number;
+  defaultMinStockThreshold?: number;
   slowStockDays: number;
   expiryAlertDays?: number[];
   posNearExpiryAlertDays?: number;
   costPolicy?: string;
   defaultMaxDiscountBps?: number;
   allowAnonymousReturns?: boolean;
+  forecasting?: ForecastingSettings;
 }
 
 export interface PlatformSettings {

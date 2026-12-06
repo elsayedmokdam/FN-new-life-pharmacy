@@ -1,6 +1,10 @@
 import type { ActiveShift } from "./shift_interface";
 import type { BranchSummary, StaffPermissions } from "./auth_interface";
 import type { SubscriptionStatus } from "./enums";
+import type {
+  ForecastSummaryPayload,
+  StockForecastRow,
+} from "./inventory_interface";
 
 export interface AdminDashboardPayload {
   owners: { total: number; active: number; inactive: number };
@@ -94,6 +98,11 @@ export interface OwnerDashboardPayload {
       revenueMinor: number;
     }>;
     lowStockCount: number;
+    predictiveAlerts?: {
+      counts: ForecastSummaryPayload["counts"];
+      lastCalculatedAt: string | null;
+      urgentItems: StockForecastRow[];
+    };
     expiryCounts?: {
       expired: number;
       within30Days: number;

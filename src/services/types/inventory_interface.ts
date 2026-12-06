@@ -171,3 +171,160 @@ export interface ResetInventoryResult {
   totalUnitsReset: number;
   totalValueResetMinor: number;
 }
+
+export type ForecastAlertLevel =
+  | "out_of_stock"
+  | "critical"
+  | "warning"
+  | "approaching_low"
+  | "normal";
+
+export type ForecastDataQuality =
+  | "sufficient"
+  | "insufficient_data"
+  | "no_demand";
+
+export interface StockForecastRow {
+  _id: string;
+  branchId: string;
+  branch?: { _id: string; name: string };
+  medicineId: string;
+  medicine?: {
+    _id: string;
+    brandName: string;
+    brandNameAr?: string | null;
+    genericName?: string | null;
+    barcode?: string | null;
+    dosageForm?: string | null;
+    concentration?: string | null;
+    unitOfMeasurement?: string;
+    isStripBased?: boolean;
+    stripsPerPack?: number;
+  };
+  availableSellableStock: number;
+  availableCompletePacks?: number;
+  availableLooseStrips?: number;
+  confirmedIncomingStock: number;
+  isStripBased: boolean;
+  stripsPerPack: number;
+  analysisPeriodDays: number;
+  observationAgeDays: number;
+  activeSaleDays: number;
+  rawNetSoldQty: number;
+  adjustedNetSoldQty: number;
+  outliersCappedCount: number;
+  avgDailySales: number;
+  avgMonthlySales: number;
+  forecastedDailyDemand: number;
+  bucketRates?: {
+    recentDaily: number;
+    middleDaily: number;
+    oldestDaily: number;
+    weights: number[];
+  } | null;
+  predictedDaysRemaining: number | null;
+  predictedStockoutDate: string | null;
+  urgencyRank: number;
+  dataQuality: ForecastDataQuality;
+  alertLevel: ForecastAlertLevel;
+  alertsEnabled: boolean;
+  reorderPointUnits: number;
+  safetyStockUnits: number;
+  targetStockUnits: number;
+  suggestedReorderUnits: number;
+  suggestedReorderPacks: number;
+  effectiveLeadTimeDays: number;
+  leadTimeApproximate: boolean;
+  safetyStockDays: number;
+  desiredCoverageDays: number;
+  calculatedAt: string;
+  stale: boolean;
+}
+
+export interface ForecastSummaryPayload {
+  counts: {
+    outOfStock: number;
+    critical: number;
+    warning: number;
+    approachingLow: number;
+    normal: number;
+    totalAlerts: number;
+    insufficientData: number;
+    noDemand: number;
+    needsReorder: number;
+  };
+  lastCalculatedAt: string | null;
+}
+
+export interface MedicineForecastOverrides {
+  analysisPeriodDays?: number | null;
+  leadTimeDays?: number | null;
+  safetyStockDays?: number | null;
+  desiredCoverageDays?: number | null;
+  alertsEnabled?: boolean;
+}
+
+export interface MedicineForecastDetailPayload {
+  branch: { _id: string; name: string };
+  medicine: {
+    _id: string;
+    brandName: string;
+    brandNameAr?: string | null;
+    genericName?: string | null;
+    barcode?: string | null;
+    dosageForm?: string | null;
+    concentration?: string | null;
+    unitOfMeasurement?: string;
+    isStripBased?: boolean;
+    stripsPerPack?: number;
+  };
+  forecast: StockForecastRow & {
+    lastNotifiedAlertLevel?: ForecastAlertLevel | null;
+    lastNotifiedAt?: string | null;
+    outlierCapThreshold?: number | null;
+  };
+  config: {
+    effective: {
+      analysisPeriodDays: number;
+      approachingLowDays: number;
+      warningDays: number;
+      criticalDays: number;
+      weights: number[];
+      effectiveLeadTimeDays: number;
+      leadTimeApproximate: boolean;
+      safetyStockDays: number;
+      desiredCoverageDays: number;
+      alertsEnabled: boolean;
+    };
+    medicineOverrides: MedicineForecastOverrides;
+    tenantDefaults: {
+      analysisPeriodDays: number;
+      approachingLowDays: number;
+      warningDays: number;
+      criticalDays: number;
+      defaultLeadTimeDays: number | null;
+      defaultSafetyStockDays: number;
+      defaultReorderCoverageDays: number;
+    };
+  };
+  weeklyTrend: Array<{
+    weekStart: string;
+    weekEnd: string;
+    rawQty: number;
+    adjustedQty: number;
+  }>;
+  dailyTrend: Array<{
+    date: string;
+    rawQty: number;
+    adjustedQty: number;
+    capped: boolean;
+  }>;
+  batches: Array<{
+    _id: string;
+    batchNumber: string;
+    remainingQuantity: number;
+    expiryDate: string;
+    status: string;
+    isSellable: boolean;
+  }>;
+}

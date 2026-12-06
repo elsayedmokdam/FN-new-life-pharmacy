@@ -172,21 +172,86 @@ export const businessSettingsSchema = (t: TFn) =>
   });
 
 export const inventorySettingsSchema = (t: TFn) =>
-  z.object({
-    defaultMinStockThreshold: nonNegIntStringRule(t),
-    slowStockDays: z
-      .string()
-      .trim()
-      .refine((v) => /^\d+$/.test(v) && Number(v) >= 7 && Number(v) <= 365, t("val.positiveInt")),
-    expiryAlertDaysText: z.string().trim().optional(),
-    posNearExpiryAlertDays: z
-      .string()
-      .trim()
-      .optional()
-      .refine((v) => !v || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 365), t("val.positiveInt")),
-    defaultMaxDiscountPct: z.string().trim().optional(),
-    allowAnonymousReturns: z.boolean().optional(),
-  });
+  z
+    .object({
+      analysisPeriodDays: z
+        .string()
+        .trim()
+        .refine(
+          (v) => /^\d+$/.test(v) && Number(v) >= 30 && Number(v) <= 180,
+          t("val.positiveInt"),
+        ),
+      criticalDays: z
+        .string()
+        .trim()
+        .refine(
+          (v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 363,
+          t("val.positiveInt"),
+        ),
+      warningDays: z
+        .string()
+        .trim()
+        .refine(
+          (v) => /^\d+$/.test(v) && Number(v) >= 2 && Number(v) <= 364,
+          t("val.positiveInt"),
+        ),
+      approachingLowDays: z
+        .string()
+        .trim()
+        .refine(
+          (v) => /^\d+$/.test(v) && Number(v) >= 3 && Number(v) <= 365,
+          t("val.positiveInt"),
+        ),
+      defaultLeadTimeDays: z
+        .string()
+        .trim()
+        .optional()
+        .refine(
+          (v) => !v || (/^\d+$/.test(v) && Number(v) >= 0 && Number(v) <= 180),
+          t("val.positiveInt"),
+        ),
+      defaultSafetyStockDays: z
+        .string()
+        .trim()
+        .refine(
+          (v) => /^\d+$/.test(v) && Number(v) >= 0 && Number(v) <= 180,
+          t("val.positiveInt"),
+        ),
+      defaultReorderCoverageDays: z
+        .string()
+        .trim()
+        .refine(
+          (v) => /^\d+$/.test(v) && Number(v) >= 7 && Number(v) <= 365,
+          t("val.positiveInt"),
+        ),
+      slowStockDays: z
+        .string()
+        .trim()
+        .refine(
+          (v) => /^\d+$/.test(v) && Number(v) >= 7 && Number(v) <= 365,
+          t("val.positiveInt"),
+        ),
+      expiryAlertDaysText: z.string().trim().optional(),
+      posNearExpiryAlertDays: z
+        .string()
+        .trim()
+        .optional()
+        .refine(
+          (v) => !v || (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 365),
+          t("val.positiveInt"),
+        ),
+      defaultMaxDiscountPct: z.string().trim().optional(),
+      allowAnonymousReturns: z.boolean().optional(),
+    })
+    .refine(
+      (v) =>
+        Number(v.criticalDays) < Number(v.warningDays) &&
+        Number(v.warningDays) < Number(v.approachingLowDays),
+      {
+        message: t("settings.thresholdOrderError"),
+        path: ["criticalDays"],
+      },
+    );
 
 export const whatsappSettingsSchema = (t: TFn) =>
   z.object({

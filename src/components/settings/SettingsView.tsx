@@ -171,7 +171,6 @@ export default function SettingsView({
       : undefined;
 
     const res = await updateInventorySettingsAction({
-      defaultMinStockThreshold: Number(values.defaultMinStockThreshold),
       slowStockDays: Number(values.slowStockDays),
       ...(parsedDays.length ? { expiryAlertDays: parsedDays } : {}),
       ...(values.posNearExpiryAlertDays !== undefined &&
@@ -182,6 +181,19 @@ export default function SettingsView({
         ? { defaultMaxDiscountBps: maxDiscBps }
         : {}),
       allowAnonymousReturns: Boolean(values.allowAnonymousReturns),
+      forecasting: {
+        analysisPeriodDays: Number(values.analysisPeriodDays),
+        criticalDays: Number(values.criticalDays),
+        warningDays: Number(values.warningDays),
+        approachingLowDays: Number(values.approachingLowDays),
+        defaultLeadTimeDays:
+          values.defaultLeadTimeDays !== undefined &&
+          String(values.defaultLeadTimeDays).trim() !== ""
+            ? Number(values.defaultLeadTimeDays)
+            : null,
+        defaultSafetyStockDays: Number(values.defaultSafetyStockDays),
+        defaultReorderCoverageDays: Number(values.defaultReorderCoverageDays),
+      },
     });
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.savedSuccess"));
@@ -551,12 +563,35 @@ export default function SettingsView({
       )}
 
       {tab === "inventory" && isOwner && inventory && (
-        <div className="max-w-xl rounded-2xl border border-border bg-card p-6 shadow-sm">
+        <div className="max-w-2xl space-y-4 rounded-2xl border border-border bg-card p-6 shadow-sm">
+          <div>
+            <h3 className="text-sm font-bold text-foreground">
+              {t("settings.forecastingTitle")}
+            </h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {t("settings.forecastingHint")}
+            </p>
+          </div>
           <AppForm
             schema={invSchema}
             defaultValues={{
-              defaultMinStockThreshold: String(
-                inventory.defaultMinStockThreshold ?? 10,
+              analysisPeriodDays: String(
+                inventory.forecasting?.analysisPeriodDays ?? 90,
+              ),
+              criticalDays: String(inventory.forecasting?.criticalDays ?? 6),
+              warningDays: String(inventory.forecasting?.warningDays ?? 14),
+              approachingLowDays: String(
+                inventory.forecasting?.approachingLowDays ?? 30,
+              ),
+              defaultLeadTimeDays:
+                inventory.forecasting?.defaultLeadTimeDays != null
+                  ? String(inventory.forecasting.defaultLeadTimeDays)
+                  : "",
+              defaultSafetyStockDays: String(
+                inventory.forecasting?.defaultSafetyStockDays ?? 7,
+              ),
+              defaultReorderCoverageDays: String(
+                inventory.forecasting?.defaultReorderCoverageDays ?? 30,
               ),
               slowStockDays: String(inventory.slowStockDays ?? 60),
               expiryAlertDaysText: (
@@ -573,13 +608,49 @@ export default function SettingsView({
             components={COMPONENTS}
             buttonText={t("app.save")}
             onSubmit={onSaveInventory}
-            layoutClassName="space-y-3"
+            layoutClassName="grid grid-cols-1 gap-3 sm:grid-cols-2"
             fields={[
               {
-                name: "defaultMinStockThreshold",
+                name: "criticalDays",
                 type: "input",
-                label: t("settings.defaultMinThreshold"),
-                props: { type: "number", dir: "ltr" },
+                label: t("settings.criticalDays"),
+                props: { type: "number", dir: "ltr", min: 1, max: 363 },
+              },
+              {
+                name: "warningDays",
+                type: "input",
+                label: t("settings.warningDays"),
+                props: { type: "number", dir: "ltr", min: 2, max: 364 },
+              },
+              {
+                name: "approachingLowDays",
+                type: "input",
+                label: t("settings.approachingLowDays"),
+                props: { type: "number", dir: "ltr", min: 3, max: 365 },
+              },
+              {
+                name: "analysisPeriodDays",
+                type: "input",
+                label: t("settings.analysisPeriodDays"),
+                props: { type: "number", dir: "ltr", min: 30, max: 180 },
+              },
+              {
+                name: "defaultLeadTimeDays",
+                type: "input",
+                label: t("settings.defaultLeadTimeDays"),
+                props: { type: "number", dir: "ltr", min: 0, max: 180, placeholder: "7" },
+              },
+              {
+                name: "defaultSafetyStockDays",
+                type: "input",
+                label: t("settings.defaultSafetyStockDays"),
+                props: { type: "number", dir: "ltr", min: 0, max: 180 },
+              },
+              {
+                name: "defaultReorderCoverageDays",
+                type: "input",
+                label: t("settings.defaultReorderCoverageDays"),
+                props: { type: "number", dir: "ltr", min: 7, max: 365 },
               },
               {
                 name: "slowStockDays",
@@ -609,6 +680,7 @@ export default function SettingsView({
                 name: "allowAnonymousReturns",
                 type: "checkbox",
                 props: { label: t("settings.allowAnonymousReturns") },
+                wrapperClassName: "sm:col-span-2",
               },
             ]}
           />

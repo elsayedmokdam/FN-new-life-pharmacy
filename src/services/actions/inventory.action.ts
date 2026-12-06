@@ -2,7 +2,12 @@
 
 import $SERVICE_REPOSITORY from "../service.repo";
 import type { ListParams } from "../types/api_interface";
-import type { CreateAdjustmentPayload, ResetInventoryPayload } from "../types/inventory_interface";
+import type {
+  CreateAdjustmentPayload,
+  MedicineForecastOverrides,
+  ResetInventoryPayload,
+} from "../types/inventory_interface";
+import type { ForecastListParams } from "../inventory/forecasting.service";
 
 export async function getInventoryAction(params: ListParams & { branchId?: string; stockStatus?: string } = {}) {
   return $SERVICE_REPOSITORY.Inventory.getInventory(params);
@@ -75,4 +80,35 @@ export async function updateStockThresholdAction(
   payload: { minStockThreshold?: number; suggestedReorderQty?: number },
 ) {
   return $SERVICE_REPOSITORY.Inventory.updateStockThreshold(id, payload);
+}
+
+export async function getForecastsAction(params: ForecastListParams = {}) {
+  return $SERVICE_REPOSITORY.Inventory.getForecasts(params);
+}
+
+export async function getForecastSummaryAction(params: { branchId?: string } = {}) {
+  return $SERVICE_REPOSITORY.Inventory.getForecastSummary(params);
+}
+
+export async function getMedicineForecastDetailAction(
+  branchId: string,
+  medicineId: string,
+) {
+  return $SERVICE_REPOSITORY.Inventory.getMedicineForecastDetail(branchId, medicineId);
+}
+
+export async function recalculateForecastsAction(
+  payload: { branchId?: string; medicineId?: string } = {},
+) {
+  return $SERVICE_REPOSITORY.Inventory.recalculateForecasts(payload);
+}
+
+export async function updateMedicineForecastSettingsAction(
+  medicineId: string,
+  payload: MedicineForecastOverrides,
+) {
+  return $SERVICE_REPOSITORY.Inventory.updateMedicineForecastSettings(
+    medicineId,
+    payload,
+  );
 }
