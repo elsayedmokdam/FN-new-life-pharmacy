@@ -25,6 +25,7 @@ import ProfitableMedicinesSection from "./ProfitableMedicinesSection";
 import OnboardingChecklistCard from "./OnboardingChecklistCard";
 import PlatformAnnouncementsBanner from "@/components/shared/announcements/PlatformAnnouncementsBanner";
 import PlatformContactCard from "@/components/shared/platform-contact/PlatformContactCard";
+import OwnerDashboardServicesWidget from "@/components/platform-services/OwnerDashboardServicesWidget";
 import { useT } from "@/i18n/LocaleProvider";
 import { useCachedQuery } from "@/hooks/useCachedQuery";
 import { useSubscriptionFeature } from "@/hooks/useSubscriptionFeature";
@@ -457,6 +458,9 @@ export default function OwnerDashboardView({
           branchId={selectedBranchId}
         />
       )}
+
+      {/* Platform Services Marketplace Preview (Owner-Only, Not Subscription-Gated) */}
+      {showWidget("platformServices") && <OwnerDashboardServicesWidget />}
 
       {/* Platform Support Quick Contact */}
       {showWidget("platformContact") && (

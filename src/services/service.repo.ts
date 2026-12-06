@@ -27,6 +27,7 @@ import { OnboardingRepo } from "./onboarding/onboarding.repo";
 import { SupportRepo } from "./support/support.repo";
 import { AnnouncementsRepo } from "./announcements/announcements.repo";
 import { FeedbackRepo } from "./feedback/feedback.repo";
+import { PlatformServicesRepo } from "./platformServices/platformServices.repo";
 
 export const $SERVICE_REPOSITORY = {
   Auth: AuthRepo,
@@ -58,6 +59,7 @@ export const $SERVICE_REPOSITORY = {
   Support: SupportRepo,
   Announcements: AnnouncementsRepo,
   Feedback: FeedbackRepo,
+  PlatformServices: PlatformServicesRepo,
 };
 
 export default $SERVICE_REPOSITORY;

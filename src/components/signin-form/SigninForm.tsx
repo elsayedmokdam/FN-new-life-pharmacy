@@ -21,6 +21,7 @@ import AppForm from "@/components/shared/app-form/AppForm";
 import AppInput from "@/components/shared/app-input/AppInput";
 import AppButton from "@/components/shared/app-button/AppButton";
 import PlatformContactCard from "@/components/shared/platform-contact/PlatformContactCard";
+import PublicServicesShowcase from "@/components/platform-services/PublicServicesShowcase";
 import { useT } from "@/i18n/LocaleProvider";
 import { useCooldown } from "@/hooks/useCooldown";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
@@ -163,7 +164,8 @@ export default function SigninForm() {
       <div className="pointer-events-none absolute -top-28 start-1/4 size-96 rounded-full bg-main-color/10 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-28 end-1/4 size-96 rounded-full bg-main-color/10 blur-3xl" />
 
-      <div className="relative z-10 grid w-full max-w-6xl grid-cols-1 overflow-hidden rounded-3xl border border-border bg-card shadow-xl lg:grid-cols-12">
+      <div className="relative z-10 flex w-full max-w-6xl flex-col gap-6">
+        <div className="grid w-full grid-cols-1 overflow-hidden rounded-3xl border border-border bg-card shadow-xl lg:grid-cols-12">
         {/* Form Column (Sign In / OTP) */}
         <div className="flex flex-col justify-center p-6 sm:p-10 lg:col-span-5">
           {challenge ? (
@@ -379,6 +381,9 @@ export default function SigninForm() {
             />
           </div>
         </div>
+      </div>
+
+        {!challenge && <PublicServicesShowcase />}
       </div>
     </div>
   );

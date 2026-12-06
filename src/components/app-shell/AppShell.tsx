@@ -10,8 +10,10 @@ import {
   FiBarChart2,
   FiBell,
   FiBox,
+  FiBriefcase,
   FiChevronsLeft,
   FiChevronsRight,
+  FiClipboard,
   FiClock,
   FiCreditCard,
   FiDollarSign,
@@ -186,6 +188,16 @@ export default function AppShell({
             icon: FiPackage,
           },
           {
+            href: "/admin/services",
+            label: t("nav.platformServices"),
+            icon: FiBriefcase,
+          },
+          {
+            href: "/admin/service-requests",
+            label: t("nav.serviceRequests"),
+            icon: FiClipboard,
+          },
+          {
             href: "/admin/support",
             label: t("nav.supportTickets"),
             icon: FiLifeBuoy,
@@ -316,6 +328,18 @@ export default function AppShell({
                 href: "/owner/subscription",
                 label: t("nav.mySubscription"),
                 icon: FiCreditCard,
+              },
+              {
+                key: "platformServices",
+                href: "/owner/services",
+                label: t("nav.platformServices"),
+                icon: FiBriefcase,
+              },
+              {
+                key: "myServiceRequests",
+                href: "/owner/service-requests",
+                label: t("nav.myServiceRequests"),
+                icon: FiClipboard,
               },
               {
                 key: "helpSupport",

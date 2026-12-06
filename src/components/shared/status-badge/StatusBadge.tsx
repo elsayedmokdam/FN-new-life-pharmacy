@@ -40,6 +40,16 @@ const STYLES: Record<string, string> = {
     "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
   partially_received:
     "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  new_request:
+    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  quotation_sent:
+    "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
+  on_hold:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  public_lead:
+    "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
+  authenticated_owner:
+    "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/25",
   quarantined:
     "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
   applied:
