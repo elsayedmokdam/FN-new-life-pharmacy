@@ -30,6 +30,7 @@ import GS1DataPreview from "@/components/shared/barcode-scanner/GS1DataPreview";
 import UnknownBarcodeDialog from "@/components/shared/barcode-scanner/UnknownBarcodeDialog";
 import { playScanBeep } from "@/components/shared/barcode-scanner/utils/sound";
 import PosImageIdentifyModal from "./PosImageIdentifyModal";
+import PosSmartSearchResults from "./PosSmartSearchResults";
 import PrescriptionScanModal from "./PrescriptionScanModal";
 import FeatureUpgradeNotice from "@/components/shared/feature-gate/FeatureUpgradeNotice";
 import DraftRecoveryBanner from "@/components/shared/draft/DraftRecoveryBanner";
@@ -61,6 +62,7 @@ import { listAssignableDeliveryPersonnelAction } from "@/services/actions/delive
 import {
   createSaleAction,
   posScanBarcodeAction,
+  posSmartSearchAction,
 } from "@/services/actions/sales.action";
 import { getCurrentShiftAction } from "@/services/actions/shifts.action";
 import { notify } from "@/services/utils/helpers/alerts";
@@ -83,6 +85,7 @@ import type {
 } from "@/services/types/medicine_interface";
 import type {
   PosImageCandidate,
+  PosSmartSearchPayload,
   PosScanResult,
   SaleInvoice,
 } from "@/services/types/sale_interface";
@@ -218,6 +221,16 @@ export default function PosView({
   const [prescriptionScanId, setPrescriptionScanId] = useState<string | null>(
     null,
   );
+  const [smartSearchData, setSmartSearchData] =
+    useState<PosSmartSearchPayload | null>(null);
+  const [smartSearchLoading, setSmartSearchLoading] = useState(false);
+  const [includeSimilarSearch, setIncludeSimilarSearch] = useState(false);
+  const smartSearchSeqRef = useRef(0);
+  const lastSmartQueryKeyRef = useRef("");
+  const canCreateMedicines =
+    isOwner ||
+    Boolean(profile?.permissions?.canCreateMedicines) ||
+    profile?.permissions?.canCreatePurchases !== false;
   const [lastGs1, setLastGs1] = useState<ParsedBarcodeInfo | null>(null);
   const [unknownScan, setUnknownScan] = useState<ScanBarcodeResult | null>(
     null,
@@ -372,17 +385,56 @@ export default function PosView({
 
   useEffect(() => {
     const q = search.trim();
-    if (!activeBranchId || q.length < 2) return;
+    if (!activeBranchId || q.length < 2) {
+      setSmartSearchData(null);
+      setSmartSearchLoading(false);
+      lastSmartQueryKeyRef.current = "";
+      return;
+    }
+    const queryKey = `${activeBranchId}::${q.toLowerCase()}::${includeSimilarSearch}`;
+    if (queryKey === lastSmartQueryKeyRef.current) return;
+
+    const seq = ++smartSearchSeqRef.current;
     const timer = setTimeout(async () => {
-      const res = await lookupMedicinesAction({
-        branchId: activeBranchId,
-        q,
-        limit: 12,
-      });
-      if (res.ok) setResults(res.data.data);
-    }, 200);
+      setSmartSearchLoading(true);
+      try {
+        const smartRes = await posSmartSearchAction({
+          branchId: activeBranchId,
+          q,
+          limit: 12,
+          includeSimilar: includeSimilarSearch,
+        });
+        if (seq !== smartSearchSeqRef.current) return;
+        if (smartRes?.ok && smartRes.data?.data) {
+          lastSmartQueryKeyRef.current = queryKey;
+          const payload = smartRes.data.data;
+          setSmartSearchData(payload);
+          setResults([
+            ...(payload.exactInBranch ?? []),
+            ...(payload.outOfStockInBranch ?? []),
+          ] as unknown as LookupMedicine[]);
+          return;
+        }
+        // Safe fallback to legacy lookupMedicinesAction if smart-search is unavailable
+        const res = await lookupMedicinesAction({
+          branchId: activeBranchId,
+          q,
+          limit: 12,
+        });
+        if (seq !== smartSearchSeqRef.current) return;
+        if (res.ok) {
+          lastSmartQueryKeyRef.current = queryKey;
+          setResults(res.data.data);
+          setSmartSearchData(null);
+        }
+      } catch {
+        // Ignore aborted/transient search error
+      } finally {
+        if (seq === smartSearchSeqRef.current) setSmartSearchLoading(false);
+      }
+    }, 220);
     return () => clearTimeout(timer);
-  }, [search, activeBranchId]);
+  }, [search, activeBranchId, includeSimilarSearch]);
 
   useEffect(() => {
     const q = customerSearch.trim();
@@ -600,8 +652,14 @@ export default function PosView({
       const stripsPerPack = isStrip ? Math.max(2, item.stripsPerPack || 2) : 1;
       const saleUnit = isStrip && item.saleUnit === "strip" ? "strip" : "pack";
       const factor = isStrip && saleUnit === "pack" ? stripsPerPack : 1;
-      const maxSaleQty = Math.max(1, Math.floor(item.availableQuantity / factor));
-      const desiredSaleQty = Math.min(Math.max(1, item.saleQuantity || 1), maxSaleQty);
+      const maxSaleQty = Math.max(
+        1,
+        Math.floor(item.availableQuantity / factor),
+      );
+      const desiredSaleQty = Math.min(
+        Math.max(1, item.saleQuantity || 1),
+        maxSaleQty,
+      );
       const packPrice = item.sellingPriceMinor;
       const stripPrice =
         item.stripSellingPriceMinor ??
@@ -617,7 +675,10 @@ export default function PosView({
           1,
           Math.floor(item.availableQuantity / curFactor),
         );
-        const mergedSaleQty = Math.min(cur.saleQuantity + desiredSaleQty, maxAllowed);
+        const mergedSaleQty = Math.min(
+          cur.saleQuantity + desiredSaleQty,
+          maxAllowed,
+        );
         next[idx] = {
           ...cur,
           saleQuantity: mergedSaleQty,
@@ -1112,13 +1173,13 @@ export default function PosView({
                         ),
                         transferOverpaymentToCredit: Boolean(
                           selectedCustomer &&
-                            transferOverpaymentToCredit &&
-                            excessMinor > 0,
+                          transferOverpaymentToCredit &&
+                          excessMinor > 0,
                         ),
                         allowPartialPayment: Boolean(
                           selectedCustomer &&
-                            allowPartialPayment &&
-                            unpaidMinor > 0,
+                          allowPartialPayment &&
+                          unpaidMinor > 0,
                         ),
                       }
                     : {}),
@@ -1228,15 +1289,14 @@ export default function PosView({
   };
 
   return (
-    <div className="mx-auto max-w-[1680px] space-y-4 p-4 lg:p-6">
+    <div className="mx-auto max-w-[1680px] space-y-3 p-4 lg:p-3">
       <DraftRecoveryBanner draft={posDraft} />
       {/* A. Sales Invoice Header Card */}
-      <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+      <div className="rounded-2xl border border-border bg-card p-2 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 rounded-xl bg-main-color/15 px-3 py-1.5 text-xs font-extrabold text-main-color">
-              <FiFileText className="size-4" />
-              {t("pos.draftInvoice")}
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
+              {t("pos.title")}
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
               <FiCalendar className="size-3.5 text-muted-foreground" />
@@ -1246,12 +1306,6 @@ export default function PosView({
               <FiMapPin className="size-3.5 text-muted-foreground" />
               {activeBranchName}
             </span>
-            {profile?.fullName && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground">
-                <FiUser className="size-3.5 text-muted-foreground" />
-                {t("pos.receiptCashier")}: {profile.fullName}
-              </span>
-            )}
             <StatusBadge
               value={shift ? "open" : "closed"}
               label={
@@ -1413,7 +1467,12 @@ export default function PosView({
                   value={search}
                   onChange={(val) => {
                     setSearch(val);
-                    if (val.trim().length < 2) setResults([]);
+                    if (val.trim().length < 2) {
+                      setResults([]);
+                      setSmartSearchData(null);
+                      setIncludeSimilarSearch(false);
+                      lastSmartQueryKeyRef.current = "";
+                    }
                   }}
                   clearOnScan={false}
                   enablePartialSearch
@@ -1461,78 +1520,99 @@ export default function PosView({
 
             {lastGs1 && <GS1DataPreview parsed={lastGs1} compact />}
 
-            {results.length > 0 && (
-              <div
-                className={
-                  isStacked
-                    ? "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
-                    : "grid grid-cols-1 gap-2 sm:grid-cols-2 2xl:grid-cols-3"
+            {search.trim().length >= 2 &&
+            (smartSearchData || smartSearchLoading) ? (
+              <PosSmartSearchResults
+                data={smartSearchData}
+                loading={smartSearchLoading}
+                includeSimilar={includeSimilarSearch}
+                onToggleIncludeSimilar={() =>
+                  setIncludeSimilarSearch((v) => !v)
                 }
-              >
-                {results.map((med) => (
-                  <button
-                    key={med._id}
-                    type="button"
-                    onClick={() => addManualLookupToCart(med)}
-                    className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3 text-start transition hover:border-main-color hover:bg-muted/50"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="truncate text-sm font-bold">
-                        {med.brandName}
-                      </div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {med.barcode ? (
-                          <span className="font-mono" dir="ltr">
-                            {med.barcode}
-                          </span>
-                        ) : (
-                          med.genericName || "—"
-                        )}
-                        {med.dosageForm
-                          ? ` · ${formatDosageFormLabel(med.dosageForm, t)}`
-                          : ""}
-                      </div>
-                      {med.isNearExpiry && med.nearestEligibleBatch && (
-                        <div className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                          <FiAlertTriangle className="size-3 shrink-0" />
-                          <span>
-                            {t("pos.nearExpiryBadge", {
-                              date: formatDate(
-                                med.nearestEligibleBatch.expiryDate,
-                                locale,
-                              ),
-                              qty: med.nearestEligibleBatch.remainingQuantity,
-                            })}
-                          </span>
+                onSelectSellable={(med) => {
+                  addManualLookupToCart(med);
+                  setSmartSearchData(null);
+                  setIncludeSimilarSearch(false);
+                  lastSmartQueryKeyRef.current = "";
+                }}
+                canCreateMedicine={canCreateMedicines}
+                isStacked={isStacked}
+              />
+            ) : (
+              results.length > 0 && (
+                <div
+                  className={
+                    isStacked
+                      ? "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
+                      : "grid grid-cols-1 gap-2 sm:grid-cols-2 2xl:grid-cols-3"
+                  }
+                >
+                  {results.map((med) => (
+                    <button
+                      key={med._id}
+                      type="button"
+                      onClick={() => addManualLookupToCart(med)}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 p-3 text-start transition hover:border-main-color hover:bg-muted/50"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="truncate text-sm font-bold">
+                          {med.brandName}
                         </div>
-                      )}
-                    </div>
-                    <div className="shrink-0 text-end">
-                      <Money
-                        minor={
-                          med.sellingPriceMinor ?? med.defaultSellingPriceMinor
-                        }
-                        className="block text-sm"
-                      />
-                      <span className="num text-[11px] text-muted-foreground">
-                        {med.isStripBased && (med.stripsPerPack ?? 1) >= 2
-                          ? (() => {
-                              const bd = decomposeStockUnits(
-                                med.availableQuantity ?? 0,
-                                med.stripsPerPack ?? 1,
-                                true,
-                              );
-                              return t("packaging.stockShort", {
-                                packs: bd.completePacks,
-                                strips: bd.looseStrips,
-                              });
-                            })()
-                          : `${t("pos.available")}: ${med.availableQuantity ?? 0}`}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
+                        <div className="truncate text-xs text-muted-foreground">
+                          {med.barcode ? (
+                            <span className="font-mono" dir="ltr">
+                              {med.barcode}
+                            </span>
+                          ) : (
+                            med.genericName || "—"
+                          )}
+                          {med.dosageForm
+                            ? ` · ${formatDosageFormLabel(med.dosageForm, t)}`
+                            : ""}
+                        </div>
+                        {med.isNearExpiry && med.nearestEligibleBatch && (
+                          <div className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                            <FiAlertTriangle className="size-3 shrink-0" />
+                            <span>
+                              {t("pos.nearExpiryBadge", {
+                                date: formatDate(
+                                  med.nearestEligibleBatch.expiryDate,
+                                  locale,
+                                ),
+                                qty: med.nearestEligibleBatch.remainingQuantity,
+                              })}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="shrink-0 text-end">
+                        <Money
+                          minor={
+                            med.sellingPriceMinor ??
+                            med.defaultSellingPriceMinor
+                          }
+                          className="block text-sm"
+                        />
+                        <span className="num text-[11px] text-muted-foreground">
+                          {med.isStripBased && (med.stripsPerPack ?? 1) >= 2
+                            ? (() => {
+                                const bd = decomposeStockUnits(
+                                  med.availableQuantity ?? 0,
+                                  med.stripsPerPack ?? 1,
+                                  true,
+                                );
+                                return t("packaging.stockShort", {
+                                  packs: bd.completePacks,
+                                  strips: bd.looseStrips,
+                                });
+                              })()
+                            : `${t("pos.available")}: ${med.availableQuantity ?? 0}`}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )
             )}
           </div>
 
@@ -2260,22 +2340,24 @@ export default function PosView({
                     </div>
                   )}
 
-                  {!isDelivery && selectedCustomer && availableCreditMinor > 0 && (
-                    <label className="flex cursor-pointer items-center justify-between rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs">
-                      <span className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-300">
-                        <input
-                          type="checkbox"
-                          checked={applyCustomerCredit}
-                          onChange={(e) =>
-                            setApplyCustomerCredit(e.target.checked)
-                          }
-                          className="size-3.5 rounded"
-                        />
-                        {t("pos.applyCredit")}
-                      </span>
-                      <Money minor={availableCreditMinor} tone="deposit" />
-                    </label>
-                  )}
+                  {!isDelivery &&
+                    selectedCustomer &&
+                    availableCreditMinor > 0 && (
+                      <label className="flex cursor-pointer items-center justify-between rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs">
+                        <span className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-300">
+                          <input
+                            type="checkbox"
+                            checked={applyCustomerCredit}
+                            onChange={(e) =>
+                              setApplyCustomerCredit(e.target.checked)
+                            }
+                            className="size-3.5 rounded"
+                          />
+                          {t("pos.applyCredit")}
+                        </span>
+                        <Money minor={availableCreditMinor} tone="deposit" />
+                      </label>
+                    )}
 
                   {!isDelivery && creditAppliedMinor > 0 && (
                     <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
@@ -2295,7 +2377,9 @@ export default function PosView({
 
                   <div className="flex items-center justify-between pt-2 text-base font-bold">
                     <span>
-                      {isDelivery ? t("delivery.expectedCash") : t("pos.totalDue")}
+                      {isDelivery
+                        ? t("delivery.expectedCash")
+                        : t("pos.totalDue")}
                     </span>
                     <Money
                       minor={dueAfterCreditMinor}
@@ -2318,7 +2402,9 @@ export default function PosView({
                     </div>
                     <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                       <span>{t("pos.subtotal")}</span>
-                      <Money minor={Math.max(0, subtotalMinor - invDiscMinor)} />
+                      <Money
+                        minor={Math.max(0, subtotalMinor - invDiscMinor)}
+                      />
                     </div>
                     {deliveryFeeMinor > 0 && (
                       <div className="flex items-center justify-between text-[11px] text-muted-foreground">
@@ -2337,244 +2423,252 @@ export default function PosView({
                   </div>
                 ) : (
                   <>
-                {/* Multi-Method Manual Payment Lines */}
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold">
-                      {t("payment.methods")} ({currency})
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const remaining = Math.max(
-                            0,
-                            dueAfterCreditMinor -
-                              parsedPayments
-                                .slice(0, -1)
-                                .reduce((s, p) => s + p.amountMinor, 0),
-                          );
-                          setPaymentRows((prev) =>
-                            prev.map((row, idx) =>
-                              idx === prev.length - 1
-                                ? {
-                                    ...row,
-                                    amountMajor: (remaining / 100).toFixed(2),
-                                  }
-                                : row,
-                            ),
-                          );
-                        }}
-                        className="cursor-pointer rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[10px] font-bold hover:bg-accent"
-                      >
-                        {t("payment.exactDue")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPaymentRows((prev) => [
-                            ...prev,
-                            {
-                              paymentMethod:
-                                prev[0]?.paymentMethod === "cash"
-                                  ? "wallet"
-                                  : "cash",
-                              amountMajor: "",
-                              referenceNumber: "",
-                            },
-                          ])
-                        }
-                        className="cursor-pointer text-[11px] font-semibold text-main-color hover:underline"
-                      >
-                        + {t("payment.addSplit")}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    {paymentRows.map((row, idx) => (
-                      <div
-                        key={idx}
-                        className="space-y-1.5 rounded-xl border border-border bg-muted/20 p-2"
-                      >
+                    {/* Multi-Method Manual Payment Lines */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold">
+                          {t("payment.methods")} ({currency})
+                        </label>
                         <div className="flex items-center gap-1.5">
-                          <select
-                            value={row.paymentMethod}
-                            onChange={(e) => {
-                              const val = e.target.value as PaymentMethod;
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const remaining = Math.max(
+                                0,
+                                dueAfterCreditMinor -
+                                  parsedPayments
+                                    .slice(0, -1)
+                                    .reduce((s, p) => s + p.amountMinor, 0),
+                              );
                               setPaymentRows((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, paymentMethod: val } : r,
+                                prev.map((row, idx) =>
+                                  idx === prev.length - 1
+                                    ? {
+                                        ...row,
+                                        amountMajor: (remaining / 100).toFixed(
+                                          2,
+                                        ),
+                                      }
+                                    : row,
                                 ),
                               );
                             }}
-                            className="h-9 flex-1 rounded-lg border border-input bg-background px-2 text-xs font-semibold outline-none"
+                            className="cursor-pointer rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[10px] font-bold hover:bg-accent"
                           >
-                            {PAYMENT_METHOD_OPTIONS.map((m) => (
-                              <option key={m} value={m}>
-                                {t(`status.${m}`)}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            dir="ltr"
-                            inputMode="decimal"
-                            placeholder="0.00"
-                            value={row.amountMajor}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setPaymentRows((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, amountMajor: val } : r,
-                                ),
-                              );
-                            }}
-                            className="num h-9 w-28 rounded-lg border border-input bg-background px-2.5 text-sm font-bold outline-none focus:border-main-color"
-                          />
-                          {paymentRows.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPaymentRows((prev) =>
-                                  prev.filter((_, i) => i !== idx),
-                                )
-                              }
-                              className="cursor-pointer rounded p-1 text-destructive hover:bg-destructive/10"
-                            >
-                              <FiTrash2 className="size-3.5" />
-                            </button>
-                          )}
+                            {t("payment.exactDue")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPaymentRows((prev) => [
+                                ...prev,
+                                {
+                                  paymentMethod:
+                                    prev[0]?.paymentMethod === "cash"
+                                      ? "wallet"
+                                      : "cash",
+                                  amountMajor: "",
+                                  referenceNumber: "",
+                                },
+                              ])
+                            }
+                            className="cursor-pointer text-[11px] font-semibold text-main-color hover:underline"
+                          >
+                            + {t("payment.addSplit")}
+                          </button>
                         </div>
-                        {row.paymentMethod !== "cash" && (
-                          <input
-                            type="text"
-                            dir="ltr"
-                            placeholder={t("payment.referencePlaceholder")}
-                            value={row.referenceNumber}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setPaymentRows((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx
-                                    ? { ...r, referenceNumber: val }
-                                    : r,
-                                ),
-                              );
-                            }}
-                            className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[11px] outline-none focus:border-ring"
-                          />
+                      </div>
+
+                      <div className="space-y-2">
+                        {paymentRows.map((row, idx) => (
+                          <div
+                            key={idx}
+                            className="space-y-1.5 rounded-xl border border-border bg-muted/20 p-2"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                value={row.paymentMethod}
+                                onChange={(e) => {
+                                  const val = e.target.value as PaymentMethod;
+                                  setPaymentRows((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? { ...r, paymentMethod: val }
+                                        : r,
+                                    ),
+                                  );
+                                }}
+                                className="h-9 flex-1 rounded-lg border border-input bg-background px-2 text-xs font-semibold outline-none"
+                              >
+                                {PAYMENT_METHOD_OPTIONS.map((m) => (
+                                  <option key={m} value={m}>
+                                    {t(`status.${m}`)}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                dir="ltr"
+                                inputMode="decimal"
+                                placeholder="0.00"
+                                value={row.amountMajor}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setPaymentRows((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? { ...r, amountMajor: val }
+                                        : r,
+                                    ),
+                                  );
+                                }}
+                                className="num h-9 w-28 rounded-lg border border-input bg-background px-2.5 text-sm font-bold outline-none focus:border-main-color"
+                              />
+                              {paymentRows.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPaymentRows((prev) =>
+                                      prev.filter((_, i) => i !== idx),
+                                    )
+                                  }
+                                  className="cursor-pointer rounded p-1 text-destructive hover:bg-destructive/10"
+                                >
+                                  <FiTrash2 className="size-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            {row.paymentMethod !== "cash" && (
+                              <input
+                                type="text"
+                                dir="ltr"
+                                placeholder={t("payment.referencePlaceholder")}
+                                value={row.referenceNumber}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setPaymentRows((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? { ...r, referenceNumber: val }
+                                        : r,
+                                    ),
+                                  );
+                                }}
+                                className="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-[11px] outline-none focus:border-ring"
+                              />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[50, 100, 200, 500].map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() =>
+                              setPaymentRows((prev) => {
+                                const cashIdx = prev.findIndex(
+                                  (r) => r.paymentMethod === "cash",
+                                );
+                                if (cashIdx >= 0) {
+                                  return prev.map((r, i) =>
+                                    i === cashIdx
+                                      ? { ...r, amountMajor: String(amt) }
+                                      : r,
+                                  );
+                                }
+                                return [
+                                  {
+                                    paymentMethod: "cash",
+                                    amountMajor: String(amt),
+                                    referenceNumber: "",
+                                  },
+                                  ...prev,
+                                ];
+                              })
+                            }
+                            className="num cursor-pointer rounded-lg border border-border bg-muted/50 py-1.5 text-xs font-bold hover:bg-accent"
+                          >
+                            {amt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Customer Account Options for Partial Payment or Overpayment */}
+                    {cart.length > 0 && selectedCustomer && unpaidMinor > 0 && (
+                      <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                        <input
+                          type="checkbox"
+                          checked={allowPartialPayment}
+                          onChange={(e) =>
+                            setAllowPartialPayment(e.target.checked)
+                          }
+                          className="size-4 rounded"
+                        />
+                        <span>
+                          {t("pos.allowPartialOnAccount")} (
+                          <Money minor={unpaidMinor} />)
+                        </span>
+                      </label>
+                    )}
+
+                    {cart.length > 0 && selectedCustomer && excessMinor > 0 && (
+                      <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                        <input
+                          type="checkbox"
+                          checked={transferOverpaymentToCredit}
+                          onChange={(e) =>
+                            setTransferOverpaymentToCredit(e.target.checked)
+                          }
+                          className="size-4 rounded"
+                        />
+                        <span>
+                          {t("pos.transferOverpaymentCredit")} (
+                          <Money minor={excessMinor} />)
+                        </span>
+                      </label>
+                    )}
+
+                    {cart.length > 0 && (
+                      <div
+                        className={`rounded-xl p-3 text-sm font-semibold ${
+                          paymentSettledValid
+                            ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                            : "bg-red-500/15 text-red-700 dark:text-red-300"
+                        }`}
+                      >
+                        {nonCashOverpaymentInvalid ? (
+                          <span className="text-xs">
+                            {t("pos.nonCashOverpayHint")}
+                          </span>
+                        ) : unpaidMinor > 0 ? (
+                          allowPartialPayment && selectedCustomer ? (
+                            <div className="flex items-center justify-between text-xs">
+                              <span>{t("pos.remainingToDebt")}</span>
+                              <Money minor={unpaidMinor} />
+                            </div>
+                          ) : (
+                            <span className="text-xs">
+                              {selectedCustomer
+                                ? t("pos.partialHintSelect")
+                                : t("pos.insufficientCash")}
+                            </span>
+                          )
+                        ) : transferOverpaymentToCredit && excessMinor > 0 ? (
+                          <div className="flex items-center justify-between text-xs">
+                            <span>{t("pos.addedToCredit")}</span>
+                            <Money minor={excessMinor} tone="deposit" />
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <span>{t("pos.changeReturned")}</span>
+                            <Money minor={changeMinor} tone="deposit" />
+                          </div>
                         )}
                       </div>
-                    ))}
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {[50, 100, 200, 500].map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() =>
-                          setPaymentRows((prev) => {
-                            const cashIdx = prev.findIndex(
-                              (r) => r.paymentMethod === "cash",
-                            );
-                            if (cashIdx >= 0) {
-                              return prev.map((r, i) =>
-                                i === cashIdx
-                                  ? { ...r, amountMajor: String(amt) }
-                                  : r,
-                              );
-                            }
-                            return [
-                              {
-                                paymentMethod: "cash",
-                                amountMajor: String(amt),
-                                referenceNumber: "",
-                              },
-                              ...prev,
-                            ];
-                          })
-                        }
-                        className="num cursor-pointer rounded-lg border border-border bg-muted/50 py-1.5 text-xs font-bold hover:bg-accent"
-                      >
-                        {amt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Customer Account Options for Partial Payment or Overpayment */}
-                {cart.length > 0 && selectedCustomer && unpaidMinor > 0 && (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200">
-                    <input
-                      type="checkbox"
-                      checked={allowPartialPayment}
-                      onChange={(e) => setAllowPartialPayment(e.target.checked)}
-                      className="size-4 rounded"
-                    />
-                    <span>
-                      {t("pos.allowPartialOnAccount")} (
-                      <Money minor={unpaidMinor} />)
-                    </span>
-                  </label>
-                )}
-
-                {cart.length > 0 && selectedCustomer && excessMinor > 0 && (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
-                    <input
-                      type="checkbox"
-                      checked={transferOverpaymentToCredit}
-                      onChange={(e) =>
-                        setTransferOverpaymentToCredit(e.target.checked)
-                      }
-                      className="size-4 rounded"
-                    />
-                    <span>
-                      {t("pos.transferOverpaymentCredit")} (
-                      <Money minor={excessMinor} />)
-                    </span>
-                  </label>
-                )}
-
-                {cart.length > 0 && (
-                  <div
-                    className={`rounded-xl p-3 text-sm font-semibold ${
-                      paymentSettledValid
-                        ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
-                        : "bg-red-500/15 text-red-700 dark:text-red-300"
-                    }`}
-                  >
-                    {nonCashOverpaymentInvalid ? (
-                      <span className="text-xs">
-                        {t("pos.nonCashOverpayHint")}
-                      </span>
-                    ) : unpaidMinor > 0 ? (
-                      allowPartialPayment && selectedCustomer ? (
-                        <div className="flex items-center justify-between text-xs">
-                          <span>{t("pos.remainingToDebt")}</span>
-                          <Money minor={unpaidMinor} />
-                        </div>
-                      ) : (
-                        <span className="text-xs">
-                          {selectedCustomer
-                            ? t("pos.partialHintSelect")
-                            : t("pos.insufficientCash")}
-                        </span>
-                      )
-                    ) : transferOverpaymentToCredit && excessMinor > 0 ? (
-                      <div className="flex items-center justify-between text-xs">
-                        <span>{t("pos.addedToCredit")}</span>
-                        <Money minor={excessMinor} tone="deposit" />
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-between">
-                        <span>{t("pos.changeReturned")}</span>
-                        <Money minor={changeMinor} tone="deposit" />
-                      </div>
                     )}
-                  </div>
-                )}
                   </>
                 )}
 

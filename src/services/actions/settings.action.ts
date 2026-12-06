@@ -78,6 +78,27 @@ export async function sendTestWhatsappAction() {
   return $SERVICE_REPOSITORY.Whatsapp.sendTest();
 }
 
+import type { WorkspaceVisibility } from "../types/auth_interface";
+
+export async function getWorkspaceVisibilityAction() {
+  return $SERVICE_REPOSITORY.Settings.getWorkspaceVisibility();
+}
+
+export async function updateWorkspaceVisibilityAction(
+  payload: Partial<
+    Pick<
+      WorkspaceVisibility,
+      "hiddenNavSections" | "hiddenDashboardWidgets" | "navOrder"
+    >
+  >,
+) {
+  return $SERVICE_REPOSITORY.Settings.updateWorkspaceVisibility(payload);
+}
+
+export async function resetWorkspaceVisibilityAction() {
+  return $SERVICE_REPOSITORY.Settings.resetWorkspaceVisibility();
+}
+
 export async function sendDeadStockNowAction() {
   return $SERVICE_REPOSITORY.Whatsapp.sendDeadStockNow();
 }

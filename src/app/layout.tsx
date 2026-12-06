@@ -44,6 +44,9 @@ export default async function RootLayout({
   let branches: BranchSummary[] = [];
   let subscription: SubscriptionSummary | null = null;
   let pharmacyProfile: PharmacyProfile | null = null;
+  let workspaceVisibility:
+    | import("@/services/types/auth_interface").WorkspaceVisibility
+    | null = null;
   let unread = 0;
   let currency = "EGP";
   let selectedBranchId = "";
@@ -71,6 +74,10 @@ export default async function RootLayout({
         profile.role === "super_admin"
           ? null
           : (meRes.data.data.pharmacyProfile ?? null);
+      workspaceVisibility =
+        profile.role === "owner"
+          ? (meRes.data.data.workspaceVisibility ?? null)
+          : null;
       selectedBranchId = await getSelectedBranchId(profile.role, branches);
       viewer = {
         id: profile._id,
@@ -121,7 +128,13 @@ export default async function RootLayout({
   }
 
   const preloadedState = {
-    user: { profile, branches, subscription, pharmacyProfile },
+    user: {
+      profile,
+      branches,
+      subscription,
+      pharmacyProfile,
+      workspaceVisibility,
+    },
     ui: {
       privacy: false,
       unreadNotifications: unread,

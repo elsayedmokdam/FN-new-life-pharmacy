@@ -220,7 +220,7 @@ export default function MySubscriptionView({
   const currentPlanCode = sub?.planSnapshot?.code;
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
+    <div className="space-y-4 p-3 lg:p-4">
       {/* Status Alert Strip (Grace / Expiring Soon / Expired / Suspended) */}
       {sub && statusTone && statusTone !== "ok" && (
         <div
@@ -375,6 +375,12 @@ export default function MySubscriptionView({
                     ),
                   },
                   {
+                    key: "inventoryForecasting",
+                    label: t("subscription.featureForecasting"),
+                    enabled:
+                      sub.planSnapshot?.features?.inventoryForecasting !== false,
+                  },
+                  {
                     key: "aiPrescriptionScanner",
                     label: t("subscription.featureAiPrescription"),
                     enabled:
@@ -433,6 +439,10 @@ export default function MySubscriptionView({
                 {
                   label: t("subscription.featureMultiBranch"),
                   on: plan.features?.multiBranchAnalytics ?? true,
+                },
+                {
+                  label: t("subscription.featureForecasting"),
+                  on: plan.features?.inventoryForecasting !== false,
                 },
                 {
                   label: t("subscription.featureAiPrescription"),

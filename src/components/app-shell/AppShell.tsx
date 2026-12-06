@@ -79,6 +79,8 @@ export interface Viewer {
 }
 
 interface NavItem {
+  key?: string;
+  essential?: boolean;
   href: string;
   label: string;
   icon: typeof FiHome;
@@ -152,6 +154,7 @@ export default function AppShell({
   const privacy = useAppSelector((s) => s.ui.privacy);
   const unread = useAppSelector((s) => s.ui.unreadNotifications);
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
+  const workspaceVisibility = useAppSelector((s) => s.user.workspaceVisibility);
   const { t, locale } = useT();
   const branding = usePharmacyBranding();
   const [open, setOpen] = useState(false);
@@ -215,104 +218,157 @@ export default function AppShell({
           },
         ]
       : viewer.role === "owner"
-        ? [
-            {
-              href: "/owner/dashboard",
-              label: t("nav.dashboard"),
-              icon: FiHome,
-              exact: true,
-            },
-            { href: "/owner/pos", label: t("nav.pos"), icon: FiShoppingCart },
-            {
-              href: "/owner/branches",
-              label: t("nav.branches"),
-              icon: FiMapPin,
-            },
-            { href: "/owner/staff", label: t("nav.staff"), icon: FiUserCheck },
-            {
-              href: "/owner/medicines",
-              label: t("nav.medicines"),
-              icon: FiPackage,
-            },
-            {
-              href: "/owner/suppliers",
-              label: t("nav.suppliers"),
-              icon: FiTruck,
-            },
-            {
-              href: "/owner/delivery-personnel",
-              label: t("nav.deliveryPersonnel"),
-              icon: FiTruck,
-            },
-            {
-              href: "/owner/customers",
-              label: t("nav.customers"),
-              icon: FiUsers,
-            },
-            {
-              href: "/owner/inventory",
-              label: t("nav.inventory"),
-              icon: FiBox,
-            },
-            {
-              href: "/owner/availability",
-              label: t("nav.availability"),
-              icon: FiSearch,
-            },
-            {
-              href: "/owner/purchases",
-              label: t("nav.purchases"),
-              icon: FiShoppingBag,
-            },
-            { href: "/owner/sales", label: t("nav.sales"), icon: FiFileText },
-            {
-              href: "/owner/pending-deliveries",
-              label: t("nav.pendingDeliveries"),
-              icon: FiTruck,
-            },
-            { href: "/owner/shifts", label: t("nav.shifts"), icon: FiClock },
-            {
-              href: "/owner/daily-closing",
-              label: t("nav.dailyClosing"),
-              icon: FiDollarSign,
-            },
-            {
-              href: "/owner/expenses",
-              label: t("nav.expenses"),
-              icon: FiDollarSign,
-            },
-            {
-              href: "/owner/reports",
-              label: t("nav.reports"),
-              icon: FiBarChart2,
-            },
-            {
-              href: "/owner/subscription",
-              label: t("nav.mySubscription"),
-              icon: FiCreditCard,
-            },
-            {
-              href: "/owner/support",
-              label: t("nav.helpSupport"),
-              icon: FiLifeBuoy,
-            },
-            {
-              href: "/notifications",
-              label: t("nav.notifications"),
-              icon: FiBell,
-              badge: unread,
-            },
-            {
-              href: "/owner/audit-logs",
-              label: t("nav.auditLogs"),
-              icon: FiActivity,
-            },
-            {
-              href: "/owner/settings",
-              label: t("nav.settings"),
-              icon: FiSettings,
-            },
-          ]
+        ? (() => {
+            const ownerNav: NavItem[] = [
+              {
+                key: "dashboard",
+                essential: true,
+                href: "/owner/dashboard",
+                label: t("nav.dashboard"),
+                icon: FiHome,
+                exact: true,
+              },
+              { key: "pos", href: "/owner/pos", label: t("nav.pos"), icon: FiShoppingCart },
+              {
+                key: "branches",
+                href: "/owner/branches",
+                label: t("nav.branches"),
+                icon: FiMapPin,
+              },
+              { key: "staff", href: "/owner/staff", label: t("nav.staff"), icon: FiUserCheck },
+              {
+                key: "medicines",
+                href: "/owner/medicines",
+                label: t("nav.medicines"),
+                icon: FiPackage,
+              },
+              {
+                key: "suppliers",
+                href: "/owner/suppliers",
+                label: t("nav.suppliers"),
+                icon: FiTruck,
+              },
+              {
+                key: "deliveryPersonnel",
+                href: "/owner/delivery-personnel",
+                label: t("nav.deliveryPersonnel"),
+                icon: FiTruck,
+              },
+              {
+                key: "customers",
+                href: "/owner/customers",
+                label: t("nav.customers"),
+                icon: FiUsers,
+              },
+              {
+                key: "inventory",
+                href: "/owner/inventory",
+                label: t("nav.inventory"),
+                icon: FiBox,
+              },
+              {
+                key: "availability",
+                href: "/owner/availability",
+                label: t("nav.availability"),
+                icon: FiSearch,
+              },
+              {
+                key: "transfers",
+                href: "/owner/transfers",
+                label: t("nav.transfers"),
+                icon: FiTruck,
+              },
+              {
+                key: "purchases",
+                href: "/owner/purchases",
+                label: t("nav.purchases"),
+                icon: FiShoppingBag,
+              },
+              { key: "sales", href: "/owner/sales", label: t("nav.sales"), icon: FiFileText },
+              {
+                key: "pendingDeliveries",
+                href: "/owner/pending-deliveries",
+                label: t("nav.pendingDeliveries"),
+                icon: FiTruck,
+              },
+              { key: "shifts", href: "/owner/shifts", label: t("nav.shifts"), icon: FiClock },
+              {
+                key: "dailyClosing",
+                href: "/owner/daily-closing",
+                label: t("nav.dailyClosing"),
+                icon: FiDollarSign,
+              },
+              {
+                key: "expenses",
+                href: "/owner/expenses",
+                label: t("nav.expenses"),
+                icon: FiDollarSign,
+              },
+              {
+                key: "reports",
+                href: "/owner/reports",
+                label: t("nav.reports"),
+                icon: FiBarChart2,
+              },
+              {
+                key: "mySubscription",
+                essential: true,
+                href: "/owner/subscription",
+                label: t("nav.mySubscription"),
+                icon: FiCreditCard,
+              },
+              {
+                key: "helpSupport",
+                href: "/owner/support",
+                label: t("nav.helpSupport"),
+                icon: FiLifeBuoy,
+              },
+              {
+                key: "notifications",
+                essential: true,
+                href: "/notifications",
+                label: t("nav.notifications"),
+                icon: FiBell,
+                badge: unread,
+              },
+              {
+                key: "auditLogs",
+                href: "/owner/audit-logs",
+                label: t("nav.auditLogs"),
+                icon: FiActivity,
+              },
+              {
+                key: "settings",
+                essential: true,
+                href: "/owner/settings",
+                label: t("nav.settings"),
+                icon: FiSettings,
+              },
+            ];
+
+            const hiddenSet = new Set(
+              workspaceVisibility?.hiddenNavSections ?? [],
+            );
+            const visibleItems = ownerNav.filter(
+              (item) => item.essential || !item.key || !hiddenSet.has(item.key),
+            );
+            const customOrder = workspaceVisibility?.navOrder ?? [];
+            if (!customOrder.length) return visibleItems;
+
+            const orderRank = new Map(customOrder.map((k, i) => [k, i]));
+            const topEssential = visibleItems.filter((i) => i.key === "dashboard");
+            const bottomEssential = visibleItems.filter(
+              (i) => i.essential && i.key !== "dashboard",
+            );
+            const middle = visibleItems
+              .filter((i) => !i.essential)
+              .sort((a, b) => {
+                const ra = a.key && orderRank.has(a.key) ? orderRank.get(a.key)! : 999;
+                const rb = b.key && orderRank.has(b.key) ? orderRank.get(b.key)! : 999;
+                return ra - rb;
+              });
+            return [...topEssential, ...middle, ...bottomEssential];
+          })()
         : [
             {
               href: "/staff/dashboard",
@@ -342,11 +398,26 @@ export default function AppShell({
               label: t("nav.medicines"),
               icon: FiPackage,
             },
-            {
-              href: "/staff/availability",
-              label: t("nav.availability"),
-              icon: FiSearch,
-            },
+            ...(viewer.permissions?.canSearchCrossBranch !== false
+              ? [
+                  {
+                    href: "/staff/availability",
+                    label: t("nav.availability"),
+                    icon: FiSearch,
+                  },
+                ]
+              : []),
+            ...(viewer.permissions?.canRequestTransfers !== false ||
+            viewer.permissions?.canApproveTransfers ||
+            viewer.permissions?.canManageTransfers
+              ? [
+                  {
+                    href: "/staff/transfers",
+                    label: t("nav.transfers"),
+                    icon: FiTruck,
+                  },
+                ]
+              : []),
             { href: "/staff/shifts", label: t("nav.shifts"), icon: FiClock },
             ...(viewer.permissions?.canPerformDailyClosing ||
             viewer.permissions?.canViewDailyFinancialReports
@@ -449,7 +520,7 @@ export default function AppShell({
       id={id}
       aria-label={t("nav.menu")}
       className={cn(
-        "flex flex-1 flex-col gap-1 overflow-y-auto py-2",
+        "flex flex-1 flex-col gap-0.5 overflow-y-auto py-1",
         compact && "items-center",
       )}
     >
@@ -462,19 +533,19 @@ export default function AppShell({
           aria-label={compact ? label : undefined}
           title={compact ? label : undefined}
           className={cn(
-            "flex items-center rounded-xl text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
-            compact ? "relative size-11 justify-center" : "gap-3 px-3 py-2.5",
+            "flex items-center rounded-lg text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
+            compact ? "relative size-9 justify-center" : "gap-2.5 px-2.5 py-1.5",
             active(href, exact)
-              ? "bg-accent text-accent-foreground shadow-sm"
+              ? "bg-accent text-accent-foreground shadow-xs"
               : "text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
         >
-          <Icon className="size-4.5 shrink-0" />
+          <Icon className="size-4 shrink-0" />
           {!compact && <span className="flex-1 truncate">{label}</span>}
           {!!badge && badge > 0 && (
             <span
               className={cn(
-                "rounded-full bg-red-500 px-2 text-[11px] font-bold leading-5 text-white",
+                "rounded-full bg-red-500 px-1.5 text-[10px] font-bold leading-4 text-white",
                 compact &&
                   "absolute end-0 top-0 min-w-4 px-1 text-center leading-4",
               )}
@@ -492,24 +563,24 @@ export default function AppShell({
       {/* Desktop sidebar */}
       <aside
         className={cn(
-          "no-print hidden shrink-0 flex-col gap-2 border-e border-sidebar-border bg-sidebar transition-[width] duration-300 ease-in-out lg:flex",
-          desktopCollapsed ? "w-20 p-2" : "w-64 p-4",
+          "no-print hidden shrink-0 flex-col gap-1.5 border-e border-sidebar-border bg-sidebar transition-[width] duration-300 ease-in-out lg:flex",
+          desktopCollapsed ? "w-16 p-2" : "w-60 p-3",
         )}
       >
         <div
           className={cn(
-            "flex min-h-12 items-center border-b border-sidebar-border pb-4",
+            "flex min-h-10 items-center border-b border-sidebar-border pb-2.5",
             desktopCollapsed ? "justify-center" : "px-1",
           )}
         >
           <Logo homeHref={homeHref} compact={desktopCollapsed} />
         </div>
-        <div className="mt-2 flex min-h-0 flex-1 flex-col">
+        <div className="mt-1 flex min-h-0 flex-1 flex-col">
           {renderNav(desktopCollapsed, "desktop-navigation")}
         </div>
         <div
           className={cn(
-            "border-t border-sidebar-border pt-3",
+            "border-t border-sidebar-border pt-2",
             desktopCollapsed ? "flex justify-center" : "",
           )}
         >
@@ -517,7 +588,7 @@ export default function AppShell({
             <span
               aria-label={`${viewer.name}, ${t(`roles.${viewer.role}`)}`}
               title={`${viewer.name} · ${t(`roles.${viewer.role}`)}`}
-              className="flex size-10 items-center justify-center rounded-full bg-accent text-sm font-bold text-accent-foreground"
+              className="flex size-9 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground"
             >
               {viewer.name.slice(0, 1).toUpperCase()}
             </span>
@@ -544,19 +615,19 @@ export default function AppShell({
             className="absolute inset-0 bg-black/50"
             onClick={() => setOpen(false)}
           />
-          <aside className="absolute inset-y-0 start-0 flex w-72 flex-col gap-2 bg-sidebar p-4 shadow-2xl">
+          <aside className="absolute inset-y-0 start-0 flex w-68 flex-col gap-1.5 bg-sidebar p-3 shadow-2xl">
             <div className="flex items-center justify-between">
               <Logo homeHref={homeHref} />
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label={t("app.close")}
-                className="flex size-9 cursor-pointer items-center justify-center rounded-lg hover:bg-muted"
+                className="flex size-8 cursor-pointer items-center justify-center rounded-lg hover:bg-muted"
               >
                 <FiX />
               </button>
             </div>
-            <div className="mt-3 flex min-h-0 flex-1 flex-col">
+            <div className="mt-2 flex min-h-0 flex-1 flex-col">
               {renderNav(false, "mobile-navigation")}
             </div>
           </aside>
@@ -564,7 +635,7 @@ export default function AppShell({
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border bg-card px-2 py-1 sm:flex-nowrap sm:px-4 lg:px-6">
+        <header className="no-print flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border bg-card px-2 py-1 sm:flex-nowrap sm:px-3.5 lg:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
             <button
               type="button"

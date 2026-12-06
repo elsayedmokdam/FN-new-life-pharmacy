@@ -131,24 +131,121 @@ export interface CrossBranchAvailabilityItem {
   }>;
 }
 
+export type TransferStatus =
+  | "draft"
+  | "requested"
+  | "approved"
+  | "in_transit"
+  | "partially_received"
+  | "completed"
+  | "rejected"
+  | "cancelled";
+
+export type TransferDiscrepancyResolution =
+  | "write_off"
+  | "return_to_source"
+  | "found_received"
+  | "accepted_loss";
+
+export interface TransferBatchAllocation {
+  batchId?: string;
+  batchNumber?: string;
+  expiryDate?: string;
+  quantity: number;
+  receivedQuantity?: number;
+  unitCostMinor?: number;
+  effectiveUnitCostMinor?: number;
+}
+
+export interface TransferDiscrepancy {
+  _id: string;
+  medicineId: string;
+  medicineNameSnapshot: string;
+  expectedQuantity: number;
+  receivedQuantity: number;
+  missingQuantity: number;
+  damagedQuantity: number;
+  reason: string;
+  status: "open" | "resolved";
+  resolutionType?: TransferDiscrepancyResolution | null;
+  resolutionNotes?: string | null;
+  reportedBy?: { _id: string; fullName: string } | null;
+  reportedAt?: string;
+  resolvedBy?: { _id: string; fullName: string } | null;
+  resolvedAt?: string | null;
+}
+
 export interface StockTransfer {
   _id: string;
   transferNumber: string;
-  sourceBranchId?: { _id: string; name: string };
-  destinationBranchId?: { _id: string; name: string };
+  referenceCode?: string | null;
+  sourceBranchId?: { _id: string; name: string; address?: string; phone?: string };
+  destinationBranchId?: { _id: string; name: string; address?: string; phone?: string };
   items: Array<{
     _id?: string;
     medicineId: string;
     medicineNameSnapshot: string;
+    unitType?: StockUnitType;
+    inputQuantity?: number;
     quantity: number;
+    dispatchedQuantity?: number;
+    receivedQuantity?: number;
+    discrepancyQuantity?: number;
+    batchAllocations?: TransferBatchAllocation[];
   }>;
-  status: "requested" | "approved" | "completed" | "rejected";
+  status: TransferStatus;
   reason?: string | null;
+  notes?: string | null;
   requestedBy?: { _id: string; fullName: string };
-  approvedBy?: { _id: string; fullName: string };
-  completedBy?: { _id: string; fullName: string };
+  approvedBy?: { _id: string; fullName: string } | null;
+  approvedAt?: string | null;
+  dispatchedBy?: { _id: string; fullName: string } | null;
+  dispatchedAt?: string | null;
+  receivedBy?: { _id: string; fullName: string } | null;
+  receivedAt?: string | null;
+  completedBy?: { _id: string; fullName: string } | null;
+  completedAt?: string | null;
+  rejectedBy?: { _id: string; fullName: string } | null;
+  rejectedAt?: string | null;
   rejectReason?: string | null;
+  cancelledBy?: { _id: string; fullName: string } | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  discrepancies?: TransferDiscrepancy[];
   createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateTransferPayload {
+  sourceBranchId: string;
+  destinationBranchId: string;
+  items: Array<{
+    medicineId: string;
+    quantity: number;
+    unitType?: StockUnitType;
+  }>;
+  referenceCode?: string;
+  reason?: string;
+  notes?: string;
+  saveAsDraft?: boolean;
+  idempotencyKey?: string;
+}
+
+export interface ReceiveTransferPayload {
+  items: Array<{
+    medicineId: string;
+    receivedQuantity: number;
+    damagedQuantity?: number;
+    missingQuantity?: number;
+    discrepancyReason?: string;
+  }>;
+  notes?: string;
+  idempotencyKey?: string;
+}
+
+export interface ResolveTransferDiscrepancyPayload {
+  resolutionType: TransferDiscrepancyResolution;
+  resolutionNotes: string;
 }
 
 export interface CreateAdjustmentPayload {
@@ -161,6 +258,76 @@ export interface CreateAdjustmentPayload {
   expiryDate?: string;
   batchNumber?: string;
   reason: string;
+}
+
+export type StockRemovalReasonCategory =
+  | "damaged"
+  | "expired"
+  | "missing"
+  | "physical_correction"
+  | "other";
+
+export type StockUnitType = "pack" | "strip" | "base";
+
+export interface AffectedBatchSummary {
+  batchId: string;
+  batchNumber?: string;
+  expiryDate?: string;
+  quantity: number;
+  unitCostMinor?: number;
+  totalCostMinor?: number;
+  isExpiredBatch?: boolean;
+}
+
+export interface RemoveStockPayload {
+  branchId: string;
+  medicineId: string;
+  batchId?: string;
+  quantity: number;
+  unitType?: StockUnitType;
+  reasonCategory: StockRemovalReasonCategory;
+  reason?: string;
+  notes?: string;
+  idempotencyKey?: string;
+}
+
+export interface StockAdjustmentRow {
+  _id: string;
+  branchId?: { _id: string; name: string } | string;
+  medicineId?: {
+    _id: string;
+    brandName: string;
+    brandNameAr?: string;
+    genericName?: string;
+    barcode?: string;
+    isStripBased?: boolean;
+    stripsPerPack?: number;
+  } | string;
+  batchId?: string;
+  adjustmentType: StockAdjustmentType;
+  reasonCategory?: StockRemovalReasonCategory;
+  notes?: string;
+  unitType?: StockUnitType;
+  inputQuantity?: number;
+  quantityDelta: number;
+  unitCostMinor?: number;
+  totalCostImpactMinor?: number;
+  reason: string;
+  affectedBatches?: AffectedBatchSummary[];
+  performedBy?: { _id: string; fullName: string } | null;
+  createdAt: string;
+}
+
+export interface RemoveStockResponse {
+  adjustment: StockAdjustmentRow;
+  affectedBatches: AffectedBatchSummary[];
+  balanceBefore?: number;
+  balanceAfter?: number;
+  baseQuantityRemoved: number;
+  unitType: StockUnitType;
+  inputQuantity: number;
+  totalCostImpactMinor?: number;
+  idempotentReplay?: boolean;
 }
 
 export interface ResetInventoryPayload {

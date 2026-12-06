@@ -6,6 +6,7 @@ import {
   FiArrowRight,
   FiBox,
   FiDollarSign,
+  FiLayout,
   FiMapPin,
   FiShoppingBag,
   FiTrendingUp,
@@ -17,6 +18,7 @@ import PeriodFilter, {
   PeriodValue,
 } from "@/components/shared/period-filter/PeriodFilter";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
+import FeatureUpgradeNotice from "@/components/shared/feature-gate/FeatureUpgradeNotice";
 import CachedDataNotice from "@/components/cache/CachedDataNotice";
 import DashboardCharts from "./DashboardCharts";
 import ProfitableMedicinesSection from "./ProfitableMedicinesSection";
@@ -25,6 +27,7 @@ import PlatformAnnouncementsBanner from "@/components/shared/announcements/Platf
 import PlatformContactCard from "@/components/shared/platform-contact/PlatformContactCard";
 import { useT } from "@/i18n/LocaleProvider";
 import { useCachedQuery } from "@/hooks/useCachedQuery";
+import { useSubscriptionFeature } from "@/hooks/useSubscriptionFeature";
 import {
   usePreservedState,
   useScrollRestoration,
@@ -43,6 +46,14 @@ export default function OwnerDashboardView({
   const { t, locale } = useT();
   const branding = usePharmacyBranding();
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
+  const workspaceVisibility = useAppSelector((s) => s.user.workspaceVisibility);
+  const forecastAccess = useSubscriptionFeature("inventoryForecasting", {
+    requireWrite: false,
+  });
+  const hiddenWidgets = new Set(
+    workspaceVisibility?.hiddenDashboardWidgets ?? [],
+  );
+  const showWidget = (key: string) => !hiddenWidgets.has(key);
   useScrollRestoration("owner-dashboard");
 
   const [periodVal, setPeriodVal] = usePreservedState<PeriodValue>(
@@ -84,25 +95,25 @@ export default function OwnerDashboardView({
 
   return (
     <div
-      className={`space-y-6 p-4 transition-opacity lg:p-6 ${pending ? "opacity-75" : ""}`}
+      className={`space-y-4 p-3 transition-opacity lg:p-4 ${pending ? "opacity-75" : ""}`}
     >
       {/* Branded Tenant Welcome Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
-        <div className="flex min-w-0 items-center gap-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 shadow-sm">
+        <div className="flex min-w-0 items-center gap-3">
           {branding.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={branding.logoUrl}
               alt={branding.displayName}
-              className="size-12 shrink-0 rounded-xl border border-border bg-white object-contain p-1 shadow-xs"
+              className="size-10 shrink-0 rounded-xl border border-border bg-white object-contain p-1 shadow-xs"
             />
           ) : (
-            <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-main-color/15 text-lg font-extrabold text-main-color">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-main-color/15 text-base font-extrabold text-main-color">
               {branding.displayName.slice(0, 1).toUpperCase()}
             </span>
           )}
           <div className="min-w-0">
-            <h2 className="truncate text-lg font-bold text-foreground">
+            <h2 className="truncate text-base font-bold text-foreground">
               {branding.displayName}
             </h2>
             <p className="truncate text-xs text-muted-foreground">
@@ -119,14 +130,24 @@ export default function OwnerDashboardView({
             </p>
           </div>
         </div>
-        <PeriodFilter value={periodVal} onChange={setPeriodVal} />
+        <div className="flex flex-wrap items-center gap-2">
+          <PeriodFilter value={periodVal} onChange={setPeriodVal} />
+          <Link
+            href="/owner/settings?tab=workspace"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-semibold text-foreground hover:bg-muted"
+            title={t("workspace.title")}
+          >
+            <FiLayout className="size-3.5 text-primary" />
+            <span className="hidden sm:inline">{t("workspace.customizeShort")}</span>
+          </Link>
+        </div>
       </div>
 
       {/* Platform Announcements & Progressive Owner Onboarding */}
       <PlatformAnnouncementsBanner />
-      <OnboardingChecklistCard />
+      {showWidget("onboarding") && <OnboardingChecklistCard />}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="text-xs font-medium text-muted-foreground">
             {data.period.from && data.period.to
@@ -143,7 +164,8 @@ export default function OwnerDashboardView({
       </div>
 
       {/* Primary KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {showWidget("kpis") && (
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title={t("dashboard.totalSales")}
           icon={<FiDollarSign className="size-5" />}
@@ -188,12 +210,17 @@ export default function OwnerDashboardView({
           value={<span className="num">{k.activeEmployees}</span>}
         />
       </div>
+      )}
 
-      <DashboardCharts charts={data.charts} />
+      {showWidget("charts") && <DashboardCharts charts={data.charts} />}
 
       {/* Alerts & Analytics */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+      {(showWidget("topSelling") ||
+        showWidget("lowStockExpiry") ||
+        showWidget("recentDiscrepancies")) && (
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {showWidget("topSelling") && (
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <h3 className="mb-3 text-sm font-bold">{t("dashboard.topSelling")}</h3>
           {data.analytics.topSelling?.length ? (
             <div className="space-y-2">
@@ -216,8 +243,10 @@ export default function OwnerDashboardView({
             <p className="text-xs text-muted-foreground">{t("app.noData")}</p>
           )}
         </div>
+        )}
 
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+        {showWidget("lowStockExpiry") && (
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <h3 className="mb-3 flex items-center gap-2 text-sm font-bold">
             <FiAlertTriangle className="size-4 text-amber-500" />
             {t("dashboard.lowStock")} & {t("dashboard.expiringSoon")}
@@ -253,8 +282,10 @@ export default function OwnerDashboardView({
             </div>
           </div>
         </div>
+        )}
 
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+        {showWidget("recentDiscrepancies") && (
+        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <h3 className="mb-3 text-sm font-bold">
             {t("dashboard.recentDiscrepancies")}
           </h3>
@@ -285,11 +316,15 @@ export default function OwnerDashboardView({
             <p className="text-xs text-muted-foreground">{t("app.noData")}</p>
           )}
         </div>
+        )}
       </div>
+      )}
 
-      {/* Dedicated Predictive Inventory Alerts Section */}
-      {data.analytics.predictiveAlerts && (
-        <div className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
+      {/* Dedicated Predictive Inventory Alerts Section (Subscription-Gated + Workspace Visibility) */}
+      {showWidget("predictiveAlerts") &&
+        (forecastAccess.allowed ? (
+          data.analytics.predictiveAlerts && (
+            <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
@@ -405,16 +440,28 @@ export default function OwnerDashboardView({
             </div>
           )}
         </div>
+          )
+        ) : (
+          <FeatureUpgradeNotice
+            title={t("subscription.featureForecasting")}
+            reason={forecastAccess.reason}
+            isOwner
+            compact
+          />
+        ))}
+
+      {/* Owner-Only Most Profitable Medicines & Rank Analytics (Subscription-Gated + Workspace Visibility) */}
+      {showWidget("profitableMedicines") && (
+        <ProfitableMedicinesSection
+          periodVal={periodVal}
+          branchId={selectedBranchId}
+        />
       )}
 
-      {/* Owner-Only Most Profitable Medicines & Rank Analytics (Subscription-Gated) */}
-      <ProfitableMedicinesSection
-        periodVal={periodVal}
-        branchId={selectedBranchId}
-      />
-
       {/* Platform Support Quick Contact */}
-      <PlatformContactCard variant="compact" />
+      {showWidget("platformContact") && (
+        <PlatformContactCard variant="compact" />
+      )}
     </div>
   );
 }

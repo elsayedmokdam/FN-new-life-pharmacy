@@ -5,6 +5,7 @@ import { getSalesReturnsService } from "./getSalesReturns.service";
 import { createSalesReturnService } from "./createSalesReturn.service";
 import { posScanBarcodeService } from "./posScanBarcode.service";
 import { posIdentifyImageService } from "./posIdentifyImage.service";
+import { posSmartSearchService } from "./posSmartSearch.service";
 import {
   getReturnInspectionsService,
   resolveReturnInspectionService,
@@ -18,6 +19,7 @@ export const SalesRepo = {
   createSale: createSaleService,
   posScanBarcode: posScanBarcodeService,
   posIdentifyImage: posIdentifyImageService,
+  posSmartSearch: posSmartSearchService,
   getSalesReturns: getSalesReturnsService,
   createSalesReturn: createSalesReturnService,
   searchReturnableSales: searchReturnableSalesService,

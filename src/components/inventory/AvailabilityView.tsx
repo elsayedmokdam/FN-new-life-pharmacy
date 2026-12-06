@@ -14,6 +14,7 @@ import DataTable, { Column } from "@/components/shared/data-table/DataTable";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
+import TransfersWorkbench from "./TransfersWorkbench";
 import Money from "@/components/shared/money/Money";
 import Modal from "@/components/shared/modal/Modal";
 import ReasonDialog from "@/components/shared/modal/ReasonDialog";
@@ -394,7 +395,8 @@ export default function AvailabilityView() {
                               </span>
                             )}
                           </div>
-                          {b.availableQuantity > 0 && branches.length > 1 && (
+                          {b.availableQuantity > 0 &&
+                            branches.some((ub) => ub._id !== b.branchId) && (
                             <AppButton
                               size="sm"
                               variant="outline"
@@ -414,16 +416,7 @@ export default function AvailabilityView() {
           )}
         </>
       ) : (
-        <div className="space-y-4">
-          <DataTable
-            columns={transferColumns}
-            rows={transfers.data}
-            rowKey={(r) => r._id}
-            loading={pending}
-            storageKey="branch-stock-transfers"
-          />
-          <TablePagination meta={transfers.meta} onPage={setTransferPage} />
-        </div>
+        <TransfersWorkbench />
       )}
 
       {/* Request Transfer Modal */}

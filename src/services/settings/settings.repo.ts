@@ -15,6 +15,11 @@ import {
   getPublicSignInContactService,
   updatePlatformContactService,
 } from "./platformContact.service";
+import {
+  getWorkspaceVisibilityService,
+  resetWorkspaceVisibilityService,
+  updateWorkspaceVisibilityService,
+} from "./workspaceVisibility.service";
 
 export const SettingsRepo = {
   getProfile: getPharmacyProfileService,
@@ -30,4 +35,7 @@ export const SettingsRepo = {
   getPublicSignInContact: getPublicSignInContactService,
   getPlatformContact: getPlatformContactService,
   updatePlatformContact: updatePlatformContactService,
+  getWorkspaceVisibility: getWorkspaceVisibilityService,
+  updateWorkspaceVisibility: updateWorkspaceVisibilityService,
+  resetWorkspaceVisibility: resetWorkspaceVisibilityService,
 };

@@ -136,6 +136,7 @@ export default function SubscriptionsView({
       ocr: Boolean(values.featureOcr),
       whatsapp: Boolean(values.featureWhatsapp),
       multiBranchAnalytics: Boolean(values.featureMultiBranch),
+      inventoryForecasting: Boolean(values.featureInventoryForecasting),
       aiPrescriptionScanner: Boolean(values.featureAiPrescriptionScanner),
       medicineProfitabilityAnalytics: Boolean(
         values.featureMedicineProfitabilityAnalytics,
@@ -380,7 +381,7 @@ export default function SubscriptionsView({
   ];
 
   return (
-    <div className="space-y-5 p-4 lg:p-6">
+    <div className="space-y-3.5 p-3 lg:p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedTabs
           value={tab}
@@ -478,6 +479,10 @@ export default function SubscriptionsView({
                 </div>
                 <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
                   {[
+                    {
+                      label: t("subscription.featureForecasting"),
+                      on: p.features?.inventoryForecasting !== false,
+                    },
                     {
                       label: t("subscription.featureAiPrescription"),
                       on: p.features?.aiPrescriptionScanner === true,
@@ -597,6 +602,7 @@ export default function SubscriptionsView({
                     featureOcr: true,
                     featureWhatsapp: true,
                     featureMultiBranch: true,
+                    featureInventoryForecasting: true,
                     featureAiPrescriptionScanner: false,
                     featureMedicineProfitabilityAnalytics: false,
                     status: "active",
@@ -621,6 +627,8 @@ export default function SubscriptionsView({
                     featureMultiBranch: Boolean(
                       planModal.features?.multiBranchAnalytics,
                     ),
+                    featureInventoryForecasting:
+                      planModal.features?.inventoryForecasting !== false,
                     featureAiPrescriptionScanner:
                       planModal.features?.aiPrescriptionScanner === true,
                     featureMedicineProfitabilityAnalytics:
@@ -712,6 +720,11 @@ export default function SubscriptionsView({
                 name: "featureMultiBranch",
                 type: "checkbox",
                 props: { label: t("subscription.featureMultiBranch") },
+              },
+              {
+                name: "featureInventoryForecasting",
+                type: "checkbox",
+                props: { label: t("subscription.featureForecasting") },
               },
               {
                 name: "featureAiPrescriptionScanner",

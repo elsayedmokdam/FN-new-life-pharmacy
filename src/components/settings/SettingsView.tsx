@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { FiGlobe, FiLock, FiMonitor, FiMoon, FiSend, FiSun } from "react-icons/fi";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
@@ -11,11 +11,14 @@ import AppSelectOptions from "@/components/shared/app-select-options/AppSelectOp
 import AppCheckbox from "@/components/shared/app-checkbox/AppCheckbox";
 import AppTextarea from "@/components/shared/app-textarea/AppTextarea";
 import AppButton from "@/components/shared/app-button/AppButton";
+import FeatureUpgradeNotice from "@/components/shared/feature-gate/FeatureUpgradeNotice";
 import { useT } from "@/i18n/LocaleProvider";
+import { useSubscriptionFeature } from "@/hooks/useSubscriptionFeature";
 import { useAppDispatch, useAppSelector } from "@/redux/store/hooks";
 import { setPharmacyProfile } from "@/redux/store/slices/userSlice";
 import PharmacyProfilePanel from "./PharmacyProfilePanel";
 import PlatformContactSettingsPanel from "./PlatformContactSettingsPanel";
+import WorkspaceCustomizationPanel from "./WorkspaceCustomizationPanel";
 import { formatRate, parseRateBps } from "@/lib/money";
 import $SCHEMAS_REPOSITORY from "@/schemas/schemas.repo";
 import { setLocaleAction } from "@/services/actions/locale.action";
@@ -69,23 +72,36 @@ export default function SettingsView({
   const { t, locale } = useT();
   const { theme, setTheme } = useTheme();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const userProfile = useAppSelector((s) => s.user.profile);
+  const forecastWriteAccess = useSubscriptionFeature("inventoryForecasting", {
+    requireWrite: true,
+  });
   const isOwner = role === "owner";
   const isSuperAdmin = role === "super_admin";
   const canEditProfile =
     isOwner || Boolean(userProfile?.permissions?.canManageSettings);
 
+  const requestedTab = searchParams?.get("tab");
+  const initialTab =
+    isOwner && requestedTab === "workspace"
+      ? "workspace"
+      : isSuperAdmin
+        ? "platform"
+        : "profile";
+
   const [tab, setTab] = useState<
     | "profile"
     | "account"
     | "appearance"
+    | "workspace"
     | "whatsapp"
     | "business"
     | "inventory"
     | "platform"
     | "platformContact"
-  >(isSuperAdmin ? "platform" : "profile");
+  >(initialTab);
   const [pending, startTransition] = useTransition();
 
   const pwSchema = useMemo(
@@ -186,19 +202,25 @@ export default function SettingsView({
         ? { defaultMaxDiscountBps: maxDiscBps }
         : {}),
       allowAnonymousReturns: Boolean(values.allowAnonymousReturns),
-      forecasting: {
-        analysisPeriodDays: Number(values.analysisPeriodDays),
-        criticalDays: Number(values.criticalDays),
-        warningDays: Number(values.warningDays),
-        approachingLowDays: Number(values.approachingLowDays),
-        defaultLeadTimeDays:
-          values.defaultLeadTimeDays !== undefined &&
-          String(values.defaultLeadTimeDays).trim() !== ""
-            ? Number(values.defaultLeadTimeDays)
-            : null,
-        defaultSafetyStockDays: Number(values.defaultSafetyStockDays),
-        defaultReorderCoverageDays: Number(values.defaultReorderCoverageDays),
-      },
+      ...(forecastWriteAccess.allowed
+        ? {
+            forecasting: {
+              analysisPeriodDays: Number(values.analysisPeriodDays),
+              criticalDays: Number(values.criticalDays),
+              warningDays: Number(values.warningDays),
+              approachingLowDays: Number(values.approachingLowDays),
+              defaultLeadTimeDays:
+                values.defaultLeadTimeDays !== undefined &&
+                String(values.defaultLeadTimeDays).trim() !== ""
+                  ? Number(values.defaultLeadTimeDays)
+                  : null,
+              defaultSafetyStockDays: Number(values.defaultSafetyStockDays),
+              defaultReorderCoverageDays: Number(
+                values.defaultReorderCoverageDays,
+              ),
+            },
+          }
+        : {}),
     });
     if (!res.ok) return notify.apiError(res.error);
     notify.success(t("app.savedSuccess"));
@@ -232,6 +254,7 @@ export default function SettingsView({
     { value: "appearance", label: t("settings.appearance") },
     ...(isOwner
       ? [
+          { value: "workspace" as const, label: t("workspace.tabLabel") },
           { value: "whatsapp" as const, label: t("settings.notifications") },
           { value: "business" as const, label: t("settings.business") },
           { value: "inventory" as const, label: t("settings.inventory") },
@@ -240,7 +263,7 @@ export default function SettingsView({
   ];
 
   return (
-    <div className="space-y-5 p-4 lg:p-6">
+    <div className="space-y-3.5 p-3 lg:p-4">
       <SegmentedTabs value={tab} onChange={setTab} options={tabs} />
 
       {tab === "profile" && !isSuperAdmin && (
@@ -249,6 +272,8 @@ export default function SettingsView({
           canEdit={canEditProfile}
         />
       )}
+
+      {tab === "workspace" && isOwner && <WorkspaceCustomizationPanel />}
 
       {tab === "account" && (
         <div className="max-w-lg rounded-2xl border border-border bg-card p-6 shadow-sm">
@@ -574,7 +599,7 @@ export default function SettingsView({
       )}
 
       {tab === "inventory" && isOwner && inventory && (
-        <div className="max-w-2xl space-y-4 rounded-2xl border border-border bg-card p-6 shadow-sm">
+        <div className="max-w-2xl space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm">
           <div>
             <h3 className="text-sm font-bold text-foreground">
               {t("settings.forecastingTitle")}
@@ -583,6 +608,14 @@ export default function SettingsView({
               {t("settings.forecastingHint")}
             </p>
           </div>
+          {!forecastWriteAccess.allowed && (
+            <FeatureUpgradeNotice
+              title={t("subscription.featureForecasting")}
+              reason={forecastWriteAccess.reason}
+              isOwner={isOwner}
+              compact
+            />
+          )}
           <AppForm
             schema={invSchema}
             defaultValues={{
@@ -621,48 +654,58 @@ export default function SettingsView({
             onSubmit={onSaveInventory}
             layoutClassName="grid grid-cols-1 gap-3 sm:grid-cols-2"
             fields={[
-              {
-                name: "criticalDays",
-                type: "input",
-                label: t("settings.criticalDays"),
-                props: { type: "number", dir: "ltr", min: 1, max: 363 },
-              },
-              {
-                name: "warningDays",
-                type: "input",
-                label: t("settings.warningDays"),
-                props: { type: "number", dir: "ltr", min: 2, max: 364 },
-              },
-              {
-                name: "approachingLowDays",
-                type: "input",
-                label: t("settings.approachingLowDays"),
-                props: { type: "number", dir: "ltr", min: 3, max: 365 },
-              },
-              {
-                name: "analysisPeriodDays",
-                type: "input",
-                label: t("settings.analysisPeriodDays"),
-                props: { type: "number", dir: "ltr", min: 30, max: 180 },
-              },
-              {
-                name: "defaultLeadTimeDays",
-                type: "input",
-                label: t("settings.defaultLeadTimeDays"),
-                props: { type: "number", dir: "ltr", min: 0, max: 180, placeholder: "7" },
-              },
-              {
-                name: "defaultSafetyStockDays",
-                type: "input",
-                label: t("settings.defaultSafetyStockDays"),
-                props: { type: "number", dir: "ltr", min: 0, max: 180 },
-              },
-              {
-                name: "defaultReorderCoverageDays",
-                type: "input",
-                label: t("settings.defaultReorderCoverageDays"),
-                props: { type: "number", dir: "ltr", min: 7, max: 365 },
-              },
+              ...(forecastWriteAccess.allowed
+                ? [
+                    {
+                      name: "criticalDays",
+                      type: "input" as const,
+                      label: t("settings.criticalDays"),
+                      props: { type: "number", dir: "ltr", min: 1, max: 363 },
+                    },
+                    {
+                      name: "warningDays",
+                      type: "input" as const,
+                      label: t("settings.warningDays"),
+                      props: { type: "number", dir: "ltr", min: 2, max: 364 },
+                    },
+                    {
+                      name: "approachingLowDays",
+                      type: "input" as const,
+                      label: t("settings.approachingLowDays"),
+                      props: { type: "number", dir: "ltr", min: 3, max: 365 },
+                    },
+                    {
+                      name: "analysisPeriodDays",
+                      type: "input" as const,
+                      label: t("settings.analysisPeriodDays"),
+                      props: { type: "number", dir: "ltr", min: 30, max: 180 },
+                    },
+                    {
+                      name: "defaultLeadTimeDays",
+                      type: "input" as const,
+                      label: t("settings.defaultLeadTimeDays"),
+                      props: {
+                        type: "number",
+                        dir: "ltr",
+                        min: 0,
+                        max: 180,
+                        placeholder: "7",
+                      },
+                    },
+                    {
+                      name: "defaultSafetyStockDays",
+                      type: "input" as const,
+                      label: t("settings.defaultSafetyStockDays"),
+                      props: { type: "number", dir: "ltr", min: 0, max: 180 },
+                    },
+                    {
+                      name: "defaultReorderCoverageDays",
+                      type: "input" as const,
+                      label: t("settings.defaultReorderCoverageDays"),
+                      props: { type: "number", dir: "ltr", min: 7, max: 365 },
+                    },
+                  ]
+                : []),
               {
                 name: "slowStockDays",
                 type: "input",

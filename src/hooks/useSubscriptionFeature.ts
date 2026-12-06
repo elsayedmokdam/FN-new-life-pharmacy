@@ -17,6 +17,13 @@ export const OPT_IN_PAID_FEATURES = new Set<SubscriptionFeatureKey>([
   "medicineProfitabilityAnalytics",
 ]);
 
+export const LEGACY_DEFAULT_ENABLED_FEATURES = new Set<SubscriptionFeatureKey>([
+  "ocr",
+  "whatsapp",
+  "multiBranchAnalytics",
+  "inventoryForecasting",
+]);
+
 export interface FeatureAccessDecision {
   allowed: boolean;
   reason:
@@ -80,7 +87,10 @@ export function evaluateClientSubscriptionFeature({
     };
   }
 
-  const enabled = subscription.features?.[feature] === true;
+  const rawFlag = subscription.features?.[feature];
+  const enabled = LEGACY_DEFAULT_ENABLED_FEATURES.has(feature)
+    ? rawFlag !== false
+    : rawFlag === true;
   if (!enabled) {
     return {
       allowed: false,

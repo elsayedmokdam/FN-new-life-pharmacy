@@ -36,6 +36,10 @@ const STYLES: Record<string, string> = {
     "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
   requested:
     "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  in_transit:
+    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  partially_received:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
   quarantined:
     "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
   applied:

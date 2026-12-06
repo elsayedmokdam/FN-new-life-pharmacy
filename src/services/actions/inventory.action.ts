@@ -4,8 +4,12 @@ import $SERVICE_REPOSITORY from "../service.repo";
 import type { ListParams } from "../types/api_interface";
 import type {
   CreateAdjustmentPayload,
+  CreateTransferPayload,
   MedicineForecastOverrides,
+  ReceiveTransferPayload,
+  RemoveStockPayload,
   ResetInventoryPayload,
+  ResolveTransferDiscrepancyPayload,
 } from "../types/inventory_interface";
 import type { ForecastListParams } from "../inventory/forecasting.service";
 
@@ -33,6 +37,22 @@ export async function createAdjustmentAction(payload: CreateAdjustmentPayload) {
   return $SERVICE_REPOSITORY.Inventory.createAdjustment(payload);
 }
 
+export async function removeStockAction(payload: RemoveStockPayload) {
+  return $SERVICE_REPOSITORY.Inventory.removeStock(payload);
+}
+
+export async function getAdjustmentsAction(
+  params: ListParams & {
+    branchId?: string;
+    medicineId?: string;
+    adjustmentType?: string;
+    from?: string;
+    to?: string;
+  } = {},
+) {
+  return $SERVICE_REPOSITORY.Inventory.getAdjustments(params);
+}
+
 export async function resetInventoryAction(payload: ResetInventoryPayload) {
   return $SERVICE_REPOSITORY.Inventory.resetInventory(payload);
 }
@@ -49,22 +69,62 @@ export async function getDeadStockAlertsAction(params: ListParams & { branchId?:
   return $SERVICE_REPOSITORY.Inventory.getDeadStockAlerts(params);
 }
 
-export async function getTransfersAction(params: ListParams & { branchId?: string; status?: string } = {}) {
+export async function getTransfersAction(
+  params: ListParams & {
+    branchId?: string;
+    sourceBranchId?: string;
+    destinationBranchId?: string;
+    direction?: "all" | "incoming" | "outgoing";
+    status?: string;
+  } = {},
+) {
   return $SERVICE_REPOSITORY.Inventory.getTransfers(params);
 }
 
-export async function requestTransferAction(payload: {
-  sourceBranchId: string;
-  destinationBranchId: string;
-  items: Array<{ medicineId: string; quantity: number }>;
-  reason?: string;
-  idempotencyKey?: string;
-}) {
+export async function getTransferByIdAction(id: string) {
+  return $SERVICE_REPOSITORY.Inventory.getTransferById(id);
+}
+
+export async function requestTransferAction(payload: CreateTransferPayload) {
   return $SERVICE_REPOSITORY.Inventory.requestTransfer(payload);
+}
+
+export async function submitDraftTransferAction(id: string) {
+  return $SERVICE_REPOSITORY.Inventory.submitDraftTransfer(id);
 }
 
 export async function approveTransferAction(id: string) {
   return $SERVICE_REPOSITORY.Inventory.approveTransfer(id);
+}
+
+export async function dispatchTransferAction(
+  id: string,
+  payload: { notes?: string; idempotencyKey?: string } = {},
+) {
+  return $SERVICE_REPOSITORY.Inventory.dispatchTransfer(id, payload);
+}
+
+export async function receiveTransferAction(
+  id: string,
+  payload: ReceiveTransferPayload,
+) {
+  return $SERVICE_REPOSITORY.Inventory.receiveTransfer(id, payload);
+}
+
+export async function resolveTransferDiscrepancyAction(
+  id: string,
+  discrepancyId: string,
+  payload: ResolveTransferDiscrepancyPayload,
+) {
+  return $SERVICE_REPOSITORY.Inventory.resolveTransferDiscrepancy(
+    id,
+    discrepancyId,
+    payload,
+  );
+}
+
+export async function cancelTransferAction(id: string, reason: string) {
+  return $SERVICE_REPOSITORY.Inventory.cancelTransfer(id, reason);
 }
 
 export async function completeTransferAction(id: string) {

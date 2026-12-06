@@ -772,7 +772,7 @@ export default function SalesView({
   ];
 
   return (
-    <div className="space-y-4 p-4 lg:p-6">
+    <div className="space-y-3.5 p-3 lg:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedTabs
           value={tab}

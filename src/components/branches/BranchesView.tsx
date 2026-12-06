@@ -144,7 +144,7 @@ export default function BranchesView({
   ];
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
+    <div className="space-y-4 p-3 lg:p-4">
       <div className="flex justify-end">
         <AppButton onClick={() => setModal("create")}>
           <FiPlus className="size-4" />

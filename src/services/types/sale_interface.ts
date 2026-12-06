@@ -298,3 +298,92 @@ export interface ReturnableSaleMatch {
   invoice: SaleInvoice;
   matchedItems: SaleInvoiceItem[];
 }
+
+export interface SmartSearchMedicineItem {
+  _id: string;
+  brandName: string;
+  brandNameAr?: string;
+  genericName?: string;
+  activeIngredient?: string;
+  concentration?: string;
+  dosageForm?: string;
+  manufacturer?: string;
+  barcode?: string;
+  catalogRefId?: string;
+  isStripBased?: boolean;
+  stripsPerPack?: number;
+  packagingType?: string;
+  availableQuantity: number;
+  availableCompletePacks?: number;
+  availableLooseStrips?: number;
+  sellingPriceMinor?: number;
+  defaultSellingPriceMinor?: number;
+  stripSellingPriceMinor?: number;
+  defaultStripSellingPriceMinor?: number;
+  nearestExpiryDate?: string | null;
+  nearestEligibleBatch?: {
+    _id: string;
+    batchNumber: string;
+    expiryDate: string;
+    remainingQuantity: number;
+    daysUntilExpiry: number;
+    isNearExpiry: boolean;
+  } | null;
+  daysUntilExpiry?: number | null;
+  isNearExpiry?: boolean;
+  matchType: "exact" | "similar";
+  sellable: boolean;
+  similarity?: {
+    isSimilar: boolean;
+    score: number;
+    sameActiveIngredient: boolean;
+    sameStrength: boolean;
+    sameDosageForm: boolean;
+    matchedIngredients: string[];
+    referenceName?: string | null;
+  };
+}
+
+export interface SmartSearchOtherBranchItem {
+  medicineId: string;
+  brandName: string;
+  brandNameAr?: string | null;
+  activeIngredient?: string | null;
+  concentration?: string | null;
+  dosageForm?: string | null;
+  manufacturer?: string | null;
+  branchId: string;
+  branchName: string;
+  availableQuantity: number;
+  sellingPriceMinor: number;
+  matchType: "exact_other_branch" | "similar_other_branch";
+  sellable: false;
+}
+
+export interface SmartSearchReferenceItem {
+  catalogId: string;
+  nameEn: string;
+  nameAr?: string;
+  activeIngredient?: string;
+  strength?: string;
+  dosageForm?: string;
+  manufacturer?: string;
+  barcode?: string;
+  referencePriceMinor?: number;
+  isStripBased?: boolean;
+  stripsPerPack?: number;
+  packagingType?: string;
+  matchType: "reference_only";
+  inStock: false;
+  sellable: false;
+}
+
+export interface PosSmartSearchPayload {
+  query: string;
+  exactInBranch: SmartSearchMedicineItem[];
+  outOfStockInBranch: SmartSearchMedicineItem[];
+  similarInBranch: SmartSearchMedicineItem[];
+  availableInOtherBranches: SmartSearchOtherBranchItem[];
+  referenceOnly: SmartSearchReferenceItem[];
+  catalogSearched: boolean;
+}

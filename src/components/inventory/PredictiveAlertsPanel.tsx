@@ -8,9 +8,11 @@ import SearchInput from "@/components/shared/search-input/SearchInput";
 import FilterSelect from "@/components/shared/filter-select/FilterSelect";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
 import AppButton from "@/components/shared/app-button/AppButton";
+import FeatureUpgradeNotice from "@/components/shared/feature-gate/FeatureUpgradeNotice";
 import MedicineForecastDetailModal from "./MedicineForecastDetailModal";
 import { useT } from "@/i18n/LocaleProvider";
 import { useCachedQuery } from "@/hooks/useCachedQuery";
+import { useSubscriptionFeature } from "@/hooks/useSubscriptionFeature";
 import { invalidateAfterMutation } from "@/lib/cacheInvalidation";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { useAppSelector } from "@/redux/store/hooks";
@@ -36,6 +38,9 @@ export default function PredictiveAlertsPanel({
   branchIdOverride?: string;
 }) {
   const { t, locale } = useT();
+  const forecastAccess = useSubscriptionFeature("inventoryForecasting", {
+    requireWrite: false,
+  });
   const branches = useAppSelector((s) => s.user.branches);
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
 
@@ -64,6 +69,7 @@ export default function PredictiveAlertsPanel({
     tags: ["inventory"],
     staleTimeMs: 45_000,
     gcTimeMs: 240_000,
+    enabled: forecastAccess.allowed,
     fetcher: async () => {
       const res = await getForecastSummaryAction({
         branchId: effectiveBranchId,
@@ -93,6 +99,7 @@ export default function PredictiveAlertsPanel({
     tags: ["inventory"],
     staleTimeMs: 45_000,
     gcTimeMs: 240_000,
+    enabled: forecastAccess.allowed,
     fetcher: async () => {
       const res = await getForecastsAction({
         page,
@@ -349,6 +356,16 @@ export default function PredictiveAlertsPanel({
       },
     },
   ];
+
+  if (!forecastAccess.allowed) {
+    return (
+      <FeatureUpgradeNotice
+        title={t("subscription.featureForecasting")}
+        reason={forecastAccess.reason}
+        isOwner={isOwner}
+      />
+    );
+  }
 
   return (
     <div className="space-y-4">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { FiAlertOctagon, FiSliders } from "react-icons/fi";
+import { FiAlertOctagon, FiMinusCircle, FiSliders } from "react-icons/fi";
 import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import DataTable, { Column } from "@/components/shared/data-table/DataTable";
 import TablePagination from "@/components/shared/table-pagination/TablePagination";
@@ -51,6 +51,9 @@ import type {
 } from "@/services/types/inventory_interface";
 import type { StockAdjustmentType } from "@/services/types/enums";
 import PredictiveAlertsPanel from "./PredictiveAlertsPanel";
+import RemoveStockModal, {
+  type RemoveStockInitialContext,
+} from "./RemoveStockModal";
 
 const COMPONENTS = { input: AppInput, select: AppSelectOptions };
 
@@ -90,6 +93,14 @@ export default function InventoryView({
   );
   const [search, setSearch] = usePreservedState<string>("inventory:search", "");
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [removeStockOpen, setRemoveStockOpen] = useState(false);
+  const [removeStockInitial, setRemoveStockInitial] =
+    useState<RemoveStockInitialContext | null>(null);
+
+  const openRemoveStock = (ctx?: RemoveStockInitialContext | null) => {
+    setRemoveStockInitial(ctx ?? null);
+    setRemoveStockOpen(true);
+  };
 
   const [batchPage, setBatchPage] = usePreservedState<number>(
     "inventory:batchPage",
@@ -429,14 +440,39 @@ export default function InventoryView({
             header: t("app.actions"),
             align: "end" as const,
             cell: (r: StockRow) => (
-              <AppButton
-                size="sm"
-                variant="ghost"
-                title={t("inventory.editThreshold")}
-                onClick={() => openThresholdModal(r)}
-              >
-                <FiSliders className="size-3.5" />
-              </AppButton>
+              <div className="flex items-center justify-end gap-1">
+                {r.availableQuantity > 0 && (
+                  <AppButton
+                    size="sm"
+                    variant="ghost"
+                    title={t("inventory.removeStockAction")}
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    onClick={() =>
+                      openRemoveStock({
+                        branchId: r.branchId,
+                        medicineId: r.medicineId,
+                        medicineName: r.medicine?.brandName,
+                        isStripBased: Boolean(
+                          r.isStripBased ?? r.medicine?.isStripBased,
+                        ),
+                        stripsPerPack:
+                          r.stripsPerPack ?? r.medicine?.stripsPerPack ?? 1,
+                        availableQuantity: r.availableQuantity,
+                      })
+                    }
+                  >
+                    <FiMinusCircle className="size-3.5" />
+                  </AppButton>
+                )}
+                <AppButton
+                  size="sm"
+                  variant="ghost"
+                  title={t("inventory.editThreshold")}
+                  onClick={() => openThresholdModal(r)}
+                >
+                  <FiSliders className="size-3.5" />
+                </AppButton>
+              </div>
             ),
           },
         ]
@@ -508,6 +544,39 @@ export default function InventoryView({
       header: t("app.status"),
       cell: (b) => <StatusBadge value={b.status} />,
     },
+    ...(isOwner || canAdjust
+      ? [
+          {
+            key: "actions",
+            header: t("app.actions"),
+            align: "end" as const,
+            cell: (b: BatchRow) =>
+              b.remainingQuantity > 0 ? (
+                <AppButton
+                  size="sm"
+                  variant="ghost"
+                  title={t("inventory.removeStockAction")}
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() =>
+                    openRemoveStock({
+                      branchId: b.branch?._id ?? b.branchId,
+                      medicineId: b.medicine?._id ?? b.medicineId,
+                      medicineName: b.medicine?.brandName,
+                      isStripBased: Boolean(b.isStripBased),
+                      stripsPerPack: b.stripsPerPack ?? 1,
+                      availableQuantity: b.remainingQuantity,
+                      batchId: b._id,
+                      defaultReason:
+                        b.status === "expired" ? "expired" : "damaged",
+                    })
+                  }
+                >
+                  <FiMinusCircle className="size-3.5" />
+                </AppButton>
+              ) : null,
+          },
+        ]
+      : []),
   ];
 
   const movementColumns: Column<StockMovementRow>[] = [
@@ -609,7 +678,7 @@ export default function InventoryView({
   ];
 
   return (
-    <div className="space-y-4 p-4 lg:p-6">
+    <div className="space-y-3.5 p-3 lg:p-4">
       <SegmentedTabs value={tab} onChange={setTab} options={tabs} />
 
       {tab === "stock" && (
@@ -635,6 +704,16 @@ export default function InventoryView({
                   size="sm"
                   onClick={() => setCameraOpen(true)}
                 />
+                {(isOwner || canAdjust) && (
+                  <AppButton
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => openRemoveStock()}
+                  >
+                    <FiMinusCircle className="size-4" />
+                    {t("inventory.removeStockAction")}
+                  </AppButton>
+                )}
               </div>
             }
           />
@@ -740,6 +819,27 @@ export default function InventoryView({
                         value={key === "expired" ? "expired" : "warning"}
                         label={formatDate(b.expiryDate, locale)}
                       />
+                      {(isOwner || canAdjust) && b.remainingQuantity > 0 && (
+                        <AppButton
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            openRemoveStock({
+                              branchId: b.branch?._id ?? b.branchId,
+                              medicineId: b.medicine?._id ?? b.medicineId,
+                              medicineName: b.medicine?.brandName,
+                              isStripBased: Boolean(b.isStripBased),
+                              stripsPerPack: b.stripsPerPack ?? 1,
+                              availableQuantity: b.remainingQuantity,
+                              batchId: b._id,
+                              defaultReason: "expired",
+                            })
+                          }
+                        >
+                          <FiMinusCircle className="size-3.5" />
+                          {t("inventory.removeStockAction")}
+                        </AppButton>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -963,6 +1063,15 @@ export default function InventoryView({
         onDetect={(code) => {
           setStockPage(1);
           setSearch(code);
+        }}
+      />
+
+      <RemoveStockModal
+        open={removeStockOpen}
+        onClose={() => setRemoveStockOpen(false)}
+        initial={removeStockInitial}
+        onSuccess={() => {
+          invalidateAfterMutation("inventory_mutated");
         }}
       />
 

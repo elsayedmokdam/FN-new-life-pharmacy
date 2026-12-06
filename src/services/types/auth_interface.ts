@@ -128,6 +128,7 @@ export interface SubscriptionFeatures {
   ocr: boolean;
   whatsapp: boolean;
   multiBranchAnalytics: boolean;
+  inventoryForecasting?: boolean;
   aiPrescriptionScanner?: boolean;
   medicineProfitabilityAnalytics?: boolean;
 }
@@ -142,12 +143,35 @@ export interface SubscriptionSummary {
   prescriptionAiUsedThisMonth?: number;
 }
 
+export interface WorkspaceCatalogItem {
+  key: string;
+  category: string;
+  requiredFeature: string | null;
+}
+
+export interface WorkspaceVisibility {
+  hiddenNavSections: string[];
+  hiddenDashboardWidgets: string[];
+  navOrder: string[];
+  updatedAt?: string | null;
+}
+
+export interface WorkspaceVisibilityPayload {
+  workspaceVisibility: WorkspaceVisibility;
+  catalog: {
+    essentialNavKeys: string[];
+    navSections: WorkspaceCatalogItem[];
+    dashboardWidgets: WorkspaceCatalogItem[];
+  };
+}
+
 export interface MePayload {
   user: PublicUser;
   redirectTo: string;
   branches: BranchSummary[];
   subscription: SubscriptionSummary | null;
   pharmacyProfile?: PharmacyProfile | null;
+  workspaceVisibility?: WorkspaceVisibility | null;
 }
 
 export interface LoginSuccessPayload {

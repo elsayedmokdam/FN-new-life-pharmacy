@@ -144,8 +144,7 @@ export default function DataTable<T>({
         </div>
       )}
 
-      <div className="overflow-x-auto">
-        <Table>
+      <Table>
           <TableHeader>
             <TableRow>
               {visible.map((c) => {
@@ -220,10 +219,9 @@ export default function DataTable<T>({
               ))}
           </TableBody>
         </Table>
-      </div>
 
       {!loading && rows.length === 0 && (
-        <div className="p-10 text-center text-sm text-muted-foreground">
+        <div className="p-6 text-center text-sm text-muted-foreground">
           {empty ?? t("table.empty")}
         </div>
       )}

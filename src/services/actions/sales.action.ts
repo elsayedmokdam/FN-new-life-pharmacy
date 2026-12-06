@@ -43,6 +43,16 @@ export async function posIdentifyImageAction(formData: FormData) {
   return $SERVICE_REPOSITORY.Sales.posIdentifyImage(formData);
 }
 
+export async function posSmartSearchAction(params: {
+  branchId: string;
+  q: string;
+  limit?: number;
+  includeSimilar?: boolean;
+}) {
+  if (!isObjectId(params.branchId)) return invalidIdResult();
+  return $SERVICE_REPOSITORY.Sales.posSmartSearch(params);
+}
+
 export async function getSalesReturnsAction(
   params: ListParams & {
     branchId?: string;
