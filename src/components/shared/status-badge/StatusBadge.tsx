@@ -177,6 +177,19 @@ const STYLES: Record<string, string> = {
     "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
   implemented:
     "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+
+  // Multi-tenant WhatsApp Business Cloud API statuses
+  connected:
+    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  disconnected: "bg-muted text-muted-foreground border-border",
+  token_expired:
+    "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/25",
+  error: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/25",
+  queued: "bg-muted text-muted-foreground border-border",
+  sent: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
+  read: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
+  received:
+    "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/25",
 };
 
 export default function StatusBadge({

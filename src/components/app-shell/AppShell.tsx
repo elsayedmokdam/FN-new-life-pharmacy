@@ -27,6 +27,7 @@ import {
   FiLogOut,
   FiMapPin,
   FiMenu,
+  FiMessageCircle,
   FiMessageSquare,
   FiPackage,
   FiPlusSquare,
@@ -198,6 +199,11 @@ export default function AppShell({
             icon: FiClipboard,
           },
           {
+            href: "/admin/whatsapp",
+            label: t("nav.adminWhatsapp"),
+            icon: FiMessageCircle,
+          },
+          {
             href: "/admin/support",
             label: t("nav.supportTickets"),
             icon: FiLifeBuoy,
@@ -340,6 +346,12 @@ export default function AppShell({
                 href: "/owner/service-requests",
                 label: t("nav.myServiceRequests"),
                 icon: FiClipboard,
+              },
+              {
+                key: "whatsappIntegration",
+                href: "/owner/whatsapp",
+                label: t("nav.whatsappIntegration"),
+                icon: FiMessageCircle,
               },
               {
                 key: "helpSupport",
