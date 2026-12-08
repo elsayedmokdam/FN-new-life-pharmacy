@@ -68,7 +68,7 @@ function ContextualAiVisual({
       {/* Subtle animated scanning beam */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-2 top-1/2 h-0.5 -translate-y-1/2 animate-pulse bg-linear-to-r from-transparent via-main-color to-transparent shadow-[0_0_12px_var(--main-color)]"
+        className="pointer-events-none absolute inset-x-2 top-1/2 h-0.5 -translate-y-1/2 animate-pulse bg-linear-to-r from-transparent via-main-color to-transparent shadow-[0_0_12px_var(--color-main-color)]"
       />
 
       <Icon className="relative z-10 size-8 animate-pulse text-main-color" />

@@ -77,9 +77,10 @@ export default function DataTable<T>({
     if (!storageKey) return;
     try {
       const saved = localStorage.getItem(`cols:${storageKey}`);
+      const parsed: unknown = saved ? JSON.parse(saved) : null;
       // read after mount on purpose (localStorage does not exist on the server -> avoids a hydration mismatch)
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (saved) setHidden(JSON.parse(saved));
+      if (Array.isArray(parsed)) setHidden(parsed.filter((k): k is string => typeof k === "string"));
     } catch {
       /* ignore */
     }
@@ -90,8 +91,13 @@ export default function DataTable<T>({
       const next = prev.includes(key)
         ? prev.filter((k) => k !== key)
         : [...prev, key];
-      if (storageKey)
-        localStorage.setItem(`cols:${storageKey}`, JSON.stringify(next));
+      if (storageKey) {
+        try {
+          localStorage.setItem(`cols:${storageKey}`, JSON.stringify(next));
+        } catch {
+          /* ignore storage quota / private mode errors */
+        }
+      }
       return next;
     });
   };

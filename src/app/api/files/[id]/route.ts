@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { proxyFetch } from "@/lib/proxyFetch";
 import { BASE_URL } from "@/services/config";
 import { apiLanguage } from "@/services/utils/helpers/apiLanguage";
 import { getAccessToken } from "@/services/utils/helpers/getMyToken";
@@ -14,13 +15,13 @@ export async function GET(
   if (!token) return new NextResponse("Unauthorized", { status: 401 });
   if (!isObjectId(id)) return new NextResponse("Not found", { status: 404 });
 
-  const res = await fetch(`${BASE_URL}/files/${id}`, {
+  const { res, errorResponse } = await proxyFetch(`${BASE_URL}/files/${id}`, {
     headers: {
       Authorization: `Bearer ${token}`,
       "Accept-Language": await apiLanguage(),
     },
-    cache: "no-store",
   });
+  if (errorResponse) return errorResponse;
 
   if (!res.ok) {
     return new NextResponse(
@@ -33,13 +34,17 @@ export async function GET(
     );
   }
 
+  const contentType =
+    res.headers.get("content-type") ?? "application/octet-stream";
   return new NextResponse(res.body, {
     headers: {
-      "Content-Type":
-        res.headers.get("content-type") ?? "application/octet-stream",
+      "Content-Type": contentType,
       "X-Content-Type-Options": "nosniff",
+      ...(contentType === "application/pdf"
+        ? { "Content-Security-Policy": "sandbox" }
+        : {}),
       "Content-Disposition": res.headers.get("content-disposition") ?? "inline",
-      "Cache-Control": "private, max-age=300",
+      "Cache-Control": res.headers.get("cache-control") ?? "private, max-age=300",
     },
   });
 }

@@ -25,10 +25,21 @@ export default function SearchInput({
   const [query, setQuery] = useState(value ?? initialValue);
   const first = useRef(true);
   const cbRef = useRef(onChange ?? onSearch);
+  const lastSyncedValueRef = useRef(value);
 
   useEffect(() => {
     cbRef.current = onChange ?? onSearch;
   }, [onChange, onSearch]);
+
+  useEffect(() => {
+    if (value !== undefined && value !== lastSyncedValueRef.current) {
+      lastSyncedValueRef.current = value;
+      const syncTimer = setTimeout(() => {
+        setQuery(value);
+      }, 0);
+      return () => clearTimeout(syncTimer);
+    }
+  }, [value]);
 
   useEffect(() => {
     if (first.current) {

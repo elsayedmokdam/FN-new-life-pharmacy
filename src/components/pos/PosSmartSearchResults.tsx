@@ -31,6 +31,8 @@ interface PosSmartSearchResultsProps {
   includeSimilar: boolean;
   onToggleIncludeSimilar: () => void;
   onSelectSellable: (med: LookupMedicine) => void;
+  onSelectReferenceOutOfStock?: (ref: SmartSearchReferenceItem) => void;
+  isOwner?: boolean;
   canCreateMedicine: boolean;
   isStacked?: boolean;
 }
@@ -41,6 +43,8 @@ export default function PosSmartSearchResults({
   includeSimilar,
   onToggleIncludeSimilar,
   onSelectSellable,
+  onSelectReferenceOutOfStock,
+  isOwner = false,
   canCreateMedicine,
   isStacked = false,
 }: PosSmartSearchResultsProps) {
@@ -261,6 +265,98 @@ export default function PosSmartSearchResults({
         </div>
       )}
 
+      {/* 2b. Out of stock in current branch (Owner may add with confirmation; Staff blocked) */}
+      {outOfStock.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-bold uppercase text-amber-700 dark:text-amber-300">
+            {t("pos.sectionOutOfStockInBranch")} ({outOfStock.length})
+          </div>
+          <div className={gridClass}>
+            {outOfStock.map((med) =>
+              isOwner ? (
+                <button
+                  key={`oos-${med._id}`}
+                  type="button"
+                  data-testid={`pos-oos-med-${med._id}`}
+                  onClick={() =>
+                    onSelectSellable(med as unknown as LookupMedicine)
+                  }
+                  className="flex cursor-pointer flex-col justify-between gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/5 p-2.5 text-start transition hover:border-amber-500 hover:bg-amber-500/10"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-sm font-bold">
+                          {med.brandName}
+                        </span>
+                        <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                          {t("pos.outOfStockBadge")}
+                        </span>
+                      </div>
+                      {med.brandNameAr && (
+                        <div className="truncate text-[11px] text-muted-foreground">
+                          {med.brandNameAr}
+                        </div>
+                      )}
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {med.activeIngredient || med.genericName || "—"}
+                        {med.concentration ? ` · ${med.concentration}` : ""}
+                        {med.dosageForm
+                          ? ` · ${formatDosageFormLabel(med.dosageForm, t)}`
+                          : ""}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-end">
+                      <Money
+                        minor={
+                          med.sellingPriceMinor ?? med.defaultSellingPriceMinor
+                        }
+                        className="block text-sm font-bold"
+                      />
+                      <span className="num text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        {t("pos.available")}: 0
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              ) : (
+                <div
+                  key={`oos-${med._id}`}
+                  className="flex flex-col justify-between gap-1.5 rounded-xl border border-dashed border-border bg-muted/20 p-2.5 text-start opacity-75"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-sm font-bold">
+                          {med.brandName}
+                        </span>
+                        <span className="rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
+                          {t("pos.outOfStockBadge")}
+                        </span>
+                      </div>
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        {med.activeIngredient || med.genericName || "—"}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-end">
+                      <Money
+                        minor={
+                          med.sellingPriceMinor ?? med.defaultSellingPriceMinor
+                        }
+                        className="block text-sm font-bold"
+                      />
+                      <span className="num text-[11px] text-destructive">
+                        {t("pos.available")}: 0
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ),
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 3. Available in other authorized branches (read-only informational) */}
       {otherBranches.length > 0 && (
         <div className="space-y-1.5">
@@ -344,7 +440,7 @@ export default function PosSmartSearchResults({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1.5">
                     <div className="text-[11px] text-muted-foreground">
                       {ref.referencePriceMinor ? (
                         <Money minor={ref.referencePriceMinor} />
@@ -352,27 +448,40 @@ export default function PosSmartSearchResults({
                         t("pos.notInBranchStock")
                       )}
                     </div>
-                    {canCreateMedicine && (
-                      <AppButton
-                        size="sm"
-                        variant="outline"
-                        disabled={alreadyLinked}
-                        loading={linkingId === ref.catalogId}
-                        onClick={() => void handleLinkCatalogMedicine(ref)}
-                      >
-                        {alreadyLinked ? (
-                          <>
-                            <FiCheckCircle className="size-3 text-emerald-600" />
-                            {t("pos.addedToCatalog")}
-                          </>
-                        ) : (
-                          <>
-                            <FiPlus className="size-3" />
-                            {t("pos.addToPharmacyCatalog")}
-                          </>
-                        )}
-                      </AppButton>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isOwner && onSelectReferenceOutOfStock && (
+                        <AppButton
+                          size="sm"
+                          variant="secondary"
+                          data-testid={`pos-ref-add-invoice-${ref.catalogId}`}
+                          onClick={() => onSelectReferenceOutOfStock(ref)}
+                        >
+                          <FiPlus className="size-3" />
+                          {t("pos.addToInvoiceWithoutStock")}
+                        </AppButton>
+                      )}
+                      {canCreateMedicine && (
+                        <AppButton
+                          size="sm"
+                          variant="outline"
+                          disabled={alreadyLinked}
+                          loading={linkingId === ref.catalogId}
+                          onClick={() => void handleLinkCatalogMedicine(ref)}
+                        >
+                          {alreadyLinked ? (
+                            <>
+                              <FiCheckCircle className="size-3 text-emerald-600" />
+                              {t("pos.addedToCatalog")}
+                            </>
+                          ) : (
+                            <>
+                              <FiPlus className="size-3" />
+                              {t("pos.addToPharmacyCatalog")}
+                            </>
+                          )}
+                        </AppButton>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

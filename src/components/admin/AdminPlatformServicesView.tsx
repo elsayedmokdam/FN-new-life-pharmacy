@@ -294,6 +294,9 @@ export default function AdminPlatformServicesView() {
     const confirmed = await confirmDialog({
       title: hasRefs ? t("services.archiveConfirmTitle") : t("services.deleteConfirmTitle"),
       text: hasRefs ? t("services.archiveConfirmText") : t("services.deleteConfirmText"),
+      confirmText: t("app.confirm"),
+      cancelText: t("app.cancel"),
+      danger: true,
     });
     if (!confirmed) return;
     const res = await adminDeleteOrArchiveServiceAction(svc._id);

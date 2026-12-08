@@ -1,60 +1,30 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import {
-  FiArrowRight,
-  FiCheckCircle,
-  FiMapPin,
-  FiSearch,
-  FiSlash,
-  FiTruck,
-} from "react-icons/fi";
+import { useState, useTransition } from "react";
+import { FiMapPin, FiSearch, FiTruck } from "react-icons/fi";
 import AppButton from "@/components/shared/app-button/AppButton";
-import DataTable, { Column } from "@/components/shared/data-table/DataTable";
-import TablePagination from "@/components/shared/table-pagination/TablePagination";
-import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import StatusBadge from "@/components/shared/status-badge/StatusBadge";
+import SegmentedTabs from "@/components/shared/segmented-tabs/SegmentedTabs";
 import TransfersWorkbench from "./TransfersWorkbench";
 import Money from "@/components/shared/money/Money";
 import Modal from "@/components/shared/modal/Modal";
-import ReasonDialog from "@/components/shared/modal/ReasonDialog";
 import IsEmpty from "@/components/shared/is-empty/IsEmpty";
 import BarcodeScanButton from "@/components/shared/barcode-scanner/BarcodeScanButton";
 import CameraScannerDialog from "@/components/shared/barcode-scanner/CameraScannerDialog";
 import { useT } from "@/i18n/LocaleProvider";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { useAppSelector } from "@/redux/store/hooks";
 import {
-  approveTransferAction,
-  completeTransferAction,
   getAvailabilityAction,
-  getTransfersAction,
-  rejectTransferAction,
   requestTransferAction,
 } from "@/services/actions/inventory.action";
-import { confirmDialog, notify } from "@/services/utils/helpers/alerts";
-import type { Paginated } from "@/services/types/api_interface";
-import type {
-  CrossBranchAvailabilityItem,
-  StockTransfer,
-} from "@/services/types/inventory_interface";
-
-const EMPTY_TRANSFERS: Paginated<StockTransfer> = {
-  count: 0,
-  data: [],
-  meta: { page: 1, limit: 25, total: 0, totalPages: 1 },
-};
+import { notify } from "@/services/utils/helpers/alerts";
+import type { CrossBranchAvailabilityItem } from "@/services/types/inventory_interface";
 
 export default function AvailabilityView() {
   const { t, locale } = useT();
-  const profile = useAppSelector((s) => s.user.profile);
   const branches = useAppSelector((s) => s.user.branches);
   const selectedBranchId = useAppSelector((s) => s.ui.selectedBranchId);
-  const isOwner = profile?.role === "owner";
-  const canApproveTransfers =
-    isOwner ||
-    Boolean(profile?.permissions?.canApproveTransfers) ||
-    Boolean(profile?.permissions?.canManageTransfers);
 
   const [tab, setTab] = useState<"availability" | "transfers">("availability");
   const [query, setQuery] = useState("");
@@ -63,12 +33,6 @@ export default function AvailabilityView() {
     null,
   );
   const [pending, startTransition] = useTransition();
-
-  // Transfers state
-  const [transfers, setTransfers] =
-    useState<Paginated<StockTransfer>>(EMPTY_TRANSFERS);
-  const [transferPage, setTransferPage] = useState(1);
-  const [rejectTarget, setRejectTarget] = useState<StockTransfer | null>(null);
 
   // Request transfer modal
   const [transferDraft, setTransferDraft] = useState<{
@@ -82,23 +46,6 @@ export default function AvailabilityView() {
   const [transferQty, setTransferQty] = useState(1);
   const [transferReason, setTransferReason] = useState("");
   const [submittingTransfer, setSubmittingTransfer] = useState(false);
-
-  const loadTransfers = (nextPage = transferPage) => {
-    startTransition(async () => {
-      const res = await getTransfersAction({
-        page: nextPage,
-        limit: 25,
-        branchId: selectedBranchId || undefined,
-      });
-      if (res.ok) setTransfers(res.data.data);
-      else notify.apiError(res.error);
-    });
-  };
-
-  useEffect(() => {
-    if (tab === "transfers") loadTransfers(transferPage);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, transferPage, selectedBranchId]);
 
   const runSearch = (term: string, isBarcode = false) => {
     const q = term.trim();
@@ -154,128 +101,10 @@ export default function AvailabilityView() {
       notify.success(t("transfer.requestedSuccess"));
       setTransferDraft(null);
       setTab("transfers");
-      loadTransfers(1);
     } finally {
       setSubmittingTransfer(false);
     }
   };
-
-  const handleApproveTransfer = (tr: StockTransfer) => {
-    startTransition(async () => {
-      const res = await approveTransferAction(tr._id);
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("transfer.approvedSuccess"));
-      loadTransfers();
-    });
-  };
-
-  const handleCompleteTransfer = async (tr: StockTransfer) => {
-    const ok = await confirmDialog({
-      title: tr.transferNumber,
-      text: t("transfer.confirmComplete"),
-      confirmText: t("app.confirm"),
-      cancelText: t("app.cancel"),
-      danger: false,
-    });
-    if (!ok) return;
-    startTransition(async () => {
-      const res = await completeTransferAction(tr._id);
-      if (!res.ok) return notify.apiError(res.error);
-      notify.success(t("transfer.completedSuccess"));
-      loadTransfers();
-    });
-  };
-
-  const handleRejectConfirm = async (reason: string) => {
-    if (!rejectTarget) return;
-    const res = await rejectTransferAction(rejectTarget._id, reason);
-    if (!res.ok) return notify.apiError(res.error);
-    notify.success(t("app.updatedSuccess"));
-    setRejectTarget(null);
-    loadTransfers();
-  };
-
-  const transferColumns: Column<StockTransfer>[] = [
-    {
-      key: "transferNumber",
-      header: t("transfer.transferNumber"),
-      cell: (tr) => (
-        <span className="font-mono font-semibold">{tr.transferNumber}</span>
-      ),
-    },
-    {
-      key: "route",
-      header: `${t("transfer.sourceBranch")} → ${t("transfer.destBranch")}`,
-      cell: (tr) => (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-          <span>{tr.sourceBranchId?.name || "—"}</span>
-          <FiArrowRight className="size-3 text-muted-foreground" />
-          <span className="font-bold">{tr.destinationBranchId?.name || "—"}</span>
-        </span>
-      ),
-    },
-    {
-      key: "items",
-      header: t("pos.medicine"),
-      cell: (tr) => (
-        <div className="space-y-0.5 text-xs">
-          {tr.items.map((it, i) => (
-            <div key={i}>
-              <span className="font-semibold">{it.medicineNameSnapshot}</span>{" "}
-              <span className="num text-muted-foreground">×{it.quantity}</span>
-            </div>
-          ))}
-        </div>
-      ),
-    },
-    {
-      key: "status",
-      header: t("app.status"),
-      cell: (tr) => <StatusBadge value={tr.status} />,
-    },
-    {
-      key: "createdAt",
-      header: t("app.date"),
-      cell: (tr) => (
-        <span className="text-xs">
-          {tr.createdAt ? formatDateTime(tr.createdAt, locale) : "—"}
-        </span>
-      ),
-    },
-    {
-      key: "actions",
-      header: t("app.actions"),
-      align: "end",
-      cell: (tr) =>
-        canApproveTransfers &&
-        (tr.status === "requested" || tr.status === "approved") ? (
-          <div className="flex flex-wrap justify-end gap-1.5">
-            {tr.status === "requested" && (
-              <AppButton
-                size="sm"
-                variant="outline"
-                onClick={() => handleApproveTransfer(tr)}
-              >
-                <FiCheckCircle className="size-3.5" />
-                {t("transfer.approve")}
-              </AppButton>
-            )}
-            <AppButton size="sm" onClick={() => handleCompleteTransfer(tr)}>
-              <FiTruck className="size-3.5" />
-              {t("transfer.complete")}
-            </AppButton>
-            <AppButton
-              size="sm"
-              variant="outline"
-              title={t("transfer.reject")}
-              onClick={() => setRejectTarget(tr)}
-            >
-              <FiSlash className="size-3.5 text-amber-600" />
-            </AppButton>
-          </div>
-        ) : null,
-    },
-  ];
 
   return (
     <div className="space-y-5 p-4 lg:p-6">
@@ -501,15 +330,6 @@ export default function AvailabilityView() {
           </form>
         )}
       </Modal>
-
-      <ReasonDialog
-        open={!!rejectTarget}
-        onClose={() => setRejectTarget(null)}
-        title={`${t("transfer.reject")} — ${rejectTarget?.transferNumber ?? ""}`}
-        label={t("transfer.rejectReason")}
-        confirmText={t("transfer.reject")}
-        onConfirm={handleRejectConfirm}
-      />
     </div>
   );
 }

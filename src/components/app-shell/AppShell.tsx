@@ -644,6 +644,13 @@ export default function AppShell({
       {/* Mobile drawer */}
       {open && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("nav.menu")}
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+          }}
           className="no-print fixed inset-0 z-40 lg:hidden"
           onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}
         >
@@ -651,7 +658,7 @@ export default function AppShell({
             className="absolute inset-0 bg-black/50"
             onClick={() => setOpen(false)}
           />
-          <aside className="absolute inset-y-0 start-0 flex w-68 flex-col gap-1.5 bg-sidebar p-3 shadow-2xl">
+          <aside className="absolute inset-y-0 start-0 flex w-68 max-w-[85vw] flex-col gap-1.5 bg-sidebar p-3 shadow-2xl">
             <div className="flex items-center justify-between">
               <Logo homeHref={homeHref} />
               <button

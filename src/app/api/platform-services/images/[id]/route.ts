@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { proxyFetch } from "@/lib/proxyFetch";
 import { BASE_URL } from "@/services/config";
 import { isObjectId } from "@/services/utils/helpers/validators";
 
@@ -13,9 +14,10 @@ export async function GET(
   const { id } = await params;
   if (!isObjectId(id)) return new NextResponse("Not found", { status: 404 });
 
-  const res = await fetch(`${BASE_URL}/platform-services/public/images/${id}`, {
-    cache: "no-store",
-  });
+  const { res, errorResponse } = await proxyFetch(
+    `${BASE_URL}/platform-services/public/images/${id}`,
+  );
+  if (errorResponse) return errorResponse;
 
   if (!res.ok) {
     return new NextResponse("Not found", { status: res.status });

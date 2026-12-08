@@ -84,10 +84,13 @@ import type {
   ScanBarcodeResult,
 } from "@/services/types/medicine_interface";
 import type {
+  OutOfStockConfirmationIssues,
+  OutOfStockShortageItem,
   PosImageCandidate,
   PosSmartSearchPayload,
   PosScanResult,
   SaleInvoice,
+  SmartSearchReferenceItem,
 } from "@/services/types/sale_interface";
 import type { ActiveShift } from "@/services/types/shift_interface";
 
@@ -112,7 +115,11 @@ const makePosIdempotencyKey = () =>
     : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 interface CartLine {
-  medicineId: string;
+  medicineId: string; // For reference-catalog-only lines, uses `catalog:${catalogRefId}` as unique cart key
+  catalogRefId?: string;
+  isReferenceCatalogOnly?: boolean;
+  customPriceEditable?: boolean;
+  customPriceMajor?: string;
   brandName: string;
   dosageForm?: string;
   unitPriceMinor: number; // active saleUnit price (pack or strip)
@@ -195,6 +202,14 @@ export default function PosView({
   const [approverModalOpen, setApproverModalOpen] = useState(false);
   const [approverEmail, setApproverEmail] = useState("");
   const [approverPassword, setApproverPassword] = useState("");
+  const [outOfStockModal, setOutOfStockModal] = useState<{
+    shortages: OutOfStockShortageItem[];
+    stockChanged: boolean;
+    pendingApprover?: { email: string; password: string };
+  } | null>(null);
+  const [shortageCostInputs, setShortageCostInputs] = useState<
+    Record<string, string>
+  >({});
   const [paymentRows, setPaymentRows] = usePreservedState<PaymentDraftRow[]>(
     "pos:payments",
     [{ paymentMethod: "cash", amountMajor: "", referenceNumber: "" }],
@@ -386,10 +401,12 @@ export default function PosView({
   useEffect(() => {
     const q = search.trim();
     if (!activeBranchId || q.length < 2) {
-      setSmartSearchData(null);
-      setSmartSearchLoading(false);
       lastSmartQueryKeyRef.current = "";
-      return;
+      const resetTimer = setTimeout(() => {
+        setSmartSearchData(null);
+        setSmartSearchLoading(false);
+      }, 0);
+      return () => clearTimeout(resetTimer);
     }
     const queryKey = `${activeBranchId}::${q.toLowerCase()}::${includeSimilarSearch}`;
     if (queryKey === lastSmartQueryKeyRef.current) return;
@@ -513,7 +530,7 @@ export default function PosView({
         med.defaultStripSellingPriceMinor ?? null,
       );
     const defaultUnit: SaleUnit =
-      isStrip && available < stripsPerPack ? "strip" : "pack";
+      isStrip && available > 0 && available < stripsPerPack ? "strip" : "pack";
     const stepBase = isStrip && defaultUnit === "pack" ? stripsPerPack : 1;
 
     const prev = cartRef.current;
@@ -523,7 +540,9 @@ export default function PosView({
       const lineStep =
         line.isStripBased && line.saleUnit === "pack" ? line.stripsPerPack : 1;
       const nextBase = line.quantity + lineStep;
-      if (available > 0 && nextBase > available) {
+      if (!isOwner && available > 0 && nextBase > available) {
+        notify.error(t("pos.maxStockReached"));
+      } else if (!isOwner && available <= 0) {
         notify.error(t("pos.maxStockReached"));
       } else {
         const next = [...prev];
@@ -535,7 +554,7 @@ export default function PosView({
         cartRef.current = next;
         setCart(next);
       }
-    } else if (available <= 0) {
+    } else if (!isOwner && available <= 0) {
       notify.error(t("pos.maxStockReached"));
     } else {
       const activePrice = defaultUnit === "strip" ? stripPrice : packPrice;
@@ -586,6 +605,68 @@ export default function PosView({
     }
     setSearch("");
     setResults([]);
+    scanRef.current?.focus();
+  };
+
+  /** Owner-only: add a Reference Medicine Catalog item directly to the active invoice without creating inventory. */
+  const addReferenceCatalogToCart = (ref: SmartSearchReferenceItem) => {
+    if (!isOwner) return;
+    const key = `catalog:${ref.catalogId}`;
+    const isStrip = Boolean(ref.isStripBased);
+    const stripsPerPack = isStrip ? Math.max(2, ref.stripsPerPack ?? 2) : 1;
+    const packPrice = ref.referencePriceMinor ?? 0;
+    const stripPrice = computeStripPriceMinor(packPrice, stripsPerPack, null);
+    const stepBase = isStrip ? stripsPerPack : 1;
+
+    const prev = cartRef.current;
+    const idx = prev.findIndex((l) => l.medicineId === key);
+    if (idx >= 0) {
+      const line = prev[idx];
+      const lineStep =
+        line.isStripBased && line.saleUnit === "pack" ? line.stripsPerPack : 1;
+      const next = [...prev];
+      next[idx] = {
+        ...line,
+        saleQuantity: line.saleQuantity + 1,
+        quantity: line.quantity + lineStep,
+      };
+      cartRef.current = next;
+      setCart(next);
+    } else {
+      const next: CartLine[] = [
+        ...prev,
+        {
+          medicineId: key,
+          catalogRefId: ref.catalogId,
+          isReferenceCatalogOnly: true,
+          customPriceEditable: packPrice <= 0,
+          customPriceMajor: packPrice > 0 ? (packPrice / 100).toFixed(2) : "",
+          brandName:
+            locale === "ar" && ref.nameAr ? ref.nameAr : ref.nameEn,
+          dosageForm: ref.dosageForm || undefined,
+          unitPriceMinor: packPrice,
+          packSellingPriceMinor: packPrice,
+          stripSellingPriceMinor: stripPrice,
+          isStripBased: isStrip,
+          stripsPerPack,
+          saleUnit: "pack",
+          saleQuantity: 1,
+          availableQuantity: 0,
+          quantity: stepBase,
+          discountMajor: "",
+          scannedBarcode: ref.barcode || undefined,
+          packageUnit: "box",
+          conversionFactor: stepBase,
+        },
+      ];
+      cartRef.current = next;
+      setCart(next);
+    }
+    setSearch("");
+    setResults([]);
+    setSmartSearchData(null);
+    setIncludeSimilarSearch(false);
+    lastSmartQueryKeyRef.current = "";
     scanRef.current?.focus();
   };
 
@@ -740,7 +821,8 @@ export default function PosView({
           med.defaultStripSellingPriceMinor ?? null,
         );
       const defaultUnit: SaleUnit = isStrip
-        ? scan.defaultSaleUnit === "strip" || available < stripsPerPack
+        ? scan.defaultSaleUnit === "strip" ||
+          (available > 0 && available < stripsPerPack)
           ? "strip"
           : "pack"
         : "pack";
@@ -779,7 +861,7 @@ export default function PosView({
               ? 1
               : step;
         const nextBase = line.quantity + lineStep;
-        if (nextBase > available) {
+        if (!isOwner && nextBase > available) {
           playScanBeep("error");
           notify.error(t("pos.maxStockReached"));
         } else {
@@ -803,7 +885,7 @@ export default function PosView({
           cartRef.current = next;
           setCart(next);
         }
-      } else if (available < step) {
+      } else if (!isOwner && available < step) {
         playScanBeep("error");
         notify.error(t("scanner.posInsufficientForPack"));
       } else {
@@ -840,7 +922,7 @@ export default function PosView({
       setResults([]);
       scanRef.current?.focus();
     },
-    [setCart, t],
+    [isOwner, setCart, t],
   );
 
   const processBarcodeScan = useCallback(
@@ -880,6 +962,16 @@ export default function PosView({
         }
 
         if (!payload.posReady) {
+          if (
+            isOwner &&
+            payload.medicine &&
+            (payload.reason === "out_of_stock" ||
+              payload.reason === "insufficient_stock")
+          ) {
+            playScanBeep("success");
+            applyPosScanToCart(payload);
+            return;
+          }
           playScanBeep("error");
           if (payload.reason === "expired_only") {
             notify.error(t("scanner.posExpiredOnly"));
@@ -929,7 +1021,7 @@ export default function PosView({
             ? line.stripsPerPack
             : 1;
         const nextBase = nextSaleQty * factor;
-        if (nextBase > line.availableQuantity) {
+        if (!isOwner && nextBase > line.availableQuantity) {
           errorMsg = t("pos.maxStockReached");
           return line;
         }
@@ -953,17 +1045,19 @@ export default function PosView({
       if (line.medicineId !== medicineId) return line;
       const factor =
         line.isStripBased && line.saleUnit === "pack" ? line.stripsPerPack : 1;
-      const maxSaleQty = Math.max(
-        1,
-        Math.floor(line.availableQuantity / factor),
-      );
-      if (parsed > maxSaleQty) {
-        errorMsg = t("pos.maxStockReached");
-        return {
-          ...line,
-          saleQuantity: maxSaleQty,
-          quantity: maxSaleQty * factor,
-        };
+      if (!isOwner) {
+        const maxSaleQty = Math.max(
+          1,
+          Math.floor(line.availableQuantity / factor),
+        );
+        if (parsed > maxSaleQty) {
+          errorMsg = t("pos.maxStockReached");
+          return {
+            ...line,
+            saleQuantity: maxSaleQty,
+            quantity: maxSaleQty * factor,
+          };
+        }
       }
       return { ...line, saleQuantity: parsed, quantity: parsed * factor };
     });
@@ -1011,14 +1105,26 @@ export default function PosView({
       if (line.medicineId !== medicineId || !line.isStripBased) return line;
       if (line.saleUnit === nextUnit) return line;
       if (nextUnit === "pack") {
-        const maxPacks = Math.floor(
-          line.availableQuantity / line.stripsPerPack,
-        );
-        if (maxPacks < 1) {
-          errorMsg = t("scanner.posInsufficientForPack");
-          return line;
+        if (!isOwner) {
+          const maxPacks = Math.floor(
+            line.availableQuantity / line.stripsPerPack,
+          );
+          if (maxPacks < 1) {
+            errorMsg = t("scanner.posInsufficientForPack");
+            return line;
+          }
+          const nextSaleQty = Math.min(Math.max(1, line.saleQuantity), maxPacks);
+          return {
+            ...line,
+            saleUnit: "pack" as const,
+            saleQuantity: nextSaleQty,
+            quantity: nextSaleQty * line.stripsPerPack,
+            unitPriceMinor: line.packSellingPriceMinor,
+            packageUnit: "box",
+            conversionFactor: line.stripsPerPack,
+          };
         }
-        const nextSaleQty = Math.min(Math.max(1, line.saleQuantity), maxPacks);
+        const nextSaleQty = Math.max(1, line.saleQuantity);
         return {
           ...line,
           saleUnit: "pack" as const,
@@ -1029,10 +1135,9 @@ export default function PosView({
           conversionFactor: line.stripsPerPack,
         };
       }
-      const nextSaleQty = Math.min(
-        Math.max(1, line.saleQuantity),
-        line.availableQuantity,
-      );
+      const nextSaleQty = isOwner
+        ? Math.max(1, line.saleQuantity)
+        : Math.min(Math.max(1, line.saleQuantity), line.availableQuantity);
       return {
         ...line,
         saleUnit: "strip" as const,
@@ -1145,13 +1250,29 @@ export default function PosView({
       (diffMinor >= 0 || (allowPartialPayment && Boolean(selectedCustomer))) &&
       !(transferOverpaymentToCredit && !selectedCustomer);
 
+  const hasMissingRefPrice = cart.some(
+    (l) => l.isReferenceCatalogOnly && l.unitPriceMinor <= 0,
+  );
+
   const canCheckout =
     Boolean(shift) &&
     Boolean(activeBranchId) &&
     cart.length > 0 &&
+    !hasMissingRefPrice &&
     paymentSettledValid;
 
-  const executeSale = (approver?: { email: string; password: string }) => {
+  const executeSale = (
+    approver?: { email: string; password: string },
+    outOfStockConfirm?: {
+      allowOutOfStockSale: true;
+      confirmedOutOfStockItems: Array<{
+        medicineId?: string;
+        catalogRefId?: string;
+        confirmedShortageBaseQty: number;
+        shortageUnitCostMinor?: number;
+      }>;
+    },
+  ) => {
     if (!canCheckout || saleTxGuard.isUnconfirmed) return;
     void singleFlight.run(
       "execute-sale",
@@ -1201,9 +1322,23 @@ export default function PosView({
                   discountApprover: approver,
                   notes: notes.trim() || undefined,
                   ...(prescriptionScanId ? { prescriptionScanId } : {}),
+                  ...(outOfStockConfirm
+                    ? {
+                        allowOutOfStockSale: true,
+                        confirmedOutOfStockItems:
+                          outOfStockConfirm.confirmedOutOfStockItems,
+                      }
+                    : {}),
                   idempotencyKey,
                   items: cart.map((l) => ({
-                    medicineId: l.medicineId,
+                    ...(l.isReferenceCatalogOnly && l.catalogRefId
+                      ? {
+                          catalogRefId: l.catalogRefId,
+                          customUnitSellingPriceMinor: l.packSellingPriceMinor,
+                        }
+                      : {
+                          medicineId: l.medicineId,
+                        }),
                     quantity: l.quantity,
                     ...(l.isStripBased
                       ? { saleUnit: l.saleUnit, saleQuantity: l.saleQuantity }
@@ -1219,6 +1354,41 @@ export default function PosView({
               );
 
               if (!res.ok) {
+                // Handle Owner-Only Out-of-Stock Confirmation challenge from backend (HTTP 409)
+                const rawErrData = res.error.data as
+                  | { issues?: OutOfStockConfirmationIssues }
+                  | undefined;
+                const oosIssues = rawErrData?.issues;
+                if (
+                  isOwner &&
+                  res.error.status === 409 &&
+                  oosIssues?.code === "OUT_OF_STOCK_CONFIRMATION_REQUIRED" &&
+                  Array.isArray(oosIssues.shortages) &&
+                  oosIssues.shortages.length > 0
+                ) {
+                  setOutOfStockModal({
+                    shortages: oosIssues.shortages,
+                    stockChanged: Boolean(oosIssues.stockChanged),
+                    pendingApprover: approver,
+                  });
+                  setShortageCostInputs((prev) => {
+                    const next: Record<string, string> = {};
+                    for (const s of oosIssues.shortages) {
+                      if (prev[s.key]) {
+                        next[s.key] = prev[s.key];
+                      } else if (
+                        s.reliableUnitCostMinor &&
+                        s.reliableUnitCostMinor > 0
+                      ) {
+                        next[s.key] = (s.reliableUnitCostMinor / 100).toFixed(2);
+                      } else {
+                        next[s.key] = "";
+                      }
+                    }
+                    return next;
+                  });
+                  return;
+                }
                 if (isConnectivityError(res.error)) {
                   saleTxGuard.markUnconfirmed(idempotencyKey);
                   return;
@@ -1227,6 +1397,8 @@ export default function PosView({
               }
               saleTxGuard.clearUnconfirmed();
               posDraft.clearDraftOnSuccess();
+              setOutOfStockModal(null);
+              setShortageCostInputs({});
               setLastReceipt(res.data.data);
               cartRef.current = [];
               setCart([]);
@@ -1266,6 +1438,41 @@ export default function PosView({
           });
         }),
     );
+  };
+
+  const handleConfirmOutOfStockSale = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!outOfStockModal || !isOwner) return;
+
+    const confirmedItems: Array<{
+      medicineId?: string;
+      catalogRefId?: string;
+      confirmedShortageBaseQty: number;
+      shortageUnitCostMinor?: number;
+    }> = [];
+
+    for (const s of outOfStockModal.shortages) {
+      const enteredMinor = parseMinor(shortageCostInputs[s.key] ?? "");
+      if (s.requiresCostInput && (!enteredMinor || enteredMinor <= 0)) {
+        notify.error(
+          t("pos.outOfStockCostRequired", { name: s.medicineName }),
+        );
+        return;
+      }
+      confirmedItems.push({
+        ...(s.medicineId ? { medicineId: s.medicineId } : {}),
+        ...(s.catalogRefId ? { catalogRefId: s.catalogRefId } : {}),
+        confirmedShortageBaseQty: s.shortageBaseQty,
+        ...(enteredMinor && enteredMinor > 0
+          ? { shortageUnitCostMinor: enteredMinor }
+          : {}),
+      });
+    }
+
+    executeSale(outOfStockModal.pendingApprover, {
+      allowOutOfStockSale: true,
+      confirmedOutOfStockItems: confirmedItems,
+    });
   };
 
   const handleCompleteSale = () => {
@@ -1461,6 +1668,7 @@ export default function PosView({
                     !imageIdentifyOpen &&
                     !quickAddCustOpen &&
                     !approverModalOpen &&
+                    !outOfStockModal &&
                     !receiptDetailOpen
                   }
                   loading={scanLoading}
@@ -1535,6 +1743,10 @@ export default function PosView({
                   setIncludeSimilarSearch(false);
                   lastSmartQueryKeyRef.current = "";
                 }}
+                onSelectReferenceOutOfStock={
+                  isOwner ? addReferenceCatalogToCart : undefined
+                }
+                isOwner={isOwner}
                 canCreateMedicine={canCreateMedicines}
                 isStacked={isStacked}
               />
@@ -1770,6 +1982,28 @@ export default function PosView({
                         <tr key={line.medicineId} className="align-top">
                           <td className="px-2 py-3 font-semibold">
                             <div>{line.brandName}</div>
+                            {line.quantity > line.availableQuantity && (
+                              <div
+                                data-testid={`pos-cart-oos-badge-${line.medicineId}`}
+                                className="mt-1 inline-flex flex-wrap items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300"
+                              >
+                                <FiAlertTriangle className="size-3 shrink-0" />
+                                <span>
+                                  {line.availableQuantity <= 0
+                                    ? t("pos.outOfStockBadge")
+                                    : t("pos.shortageBadge", {
+                                        shortage:
+                                          line.quantity - line.availableQuantity,
+                                        available: line.availableQuantity,
+                                      })}
+                                </span>
+                                {line.isReferenceCatalogOnly && (
+                                  <span className="rounded bg-background/80 px-1 text-[9px]">
+                                    {t("pos.matchReferenceOnly")}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {line.fefoPreview &&
                               line.fefoPreview.length > 0 && (
                                 <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-normal text-muted-foreground">
@@ -1798,7 +2032,29 @@ export default function PosView({
                             }
                             dir="ltr"
                           >
-                            {line.scannedBarcode || "—"}
+                            <input
+                              type="text"
+                              dir="ltr"
+                              maxLength={64}
+                              data-testid={`pos-line-barcode-${line.medicineId}`}
+                              aria-label={t("medicine.barcode")}
+                              placeholder="—"
+                              value={line.scannedBarcode ?? ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setCart((prev) =>
+                                  prev.map((x) =>
+                                    x.medicineId === line.medicineId
+                                      ? {
+                                          ...x,
+                                          scannedBarcode: val || undefined,
+                                        }
+                                      : x,
+                                  ),
+                                );
+                              }}
+                              className="h-7 w-32 rounded-lg border border-transparent bg-transparent px-1.5 font-mono text-xs text-foreground outline-none hover:border-border focus:border-ring focus:bg-background"
+                            />
                           </td>
                           <td className="hidden px-2 py-3 md:table-cell">
                             {formLabel ? (
@@ -1922,14 +2178,55 @@ export default function PosView({
                             </div>
                           </td>
                           <td className="px-2 py-3">
-                            <Money minor={line.unitPriceMinor} />
-                            {line.isStripBased && (
-                              <div className="text-[10px] text-muted-foreground">
-                                /{" "}
-                                {line.saleUnit === "strip"
-                                  ? t("packaging.stripUnit")
-                                  : t("packaging.packUnit")}
-                              </div>
+                            {line.isReferenceCatalogOnly &&
+                            line.customPriceEditable ? (
+                              <input
+                                type="text"
+                                dir="ltr"
+                                inputMode="decimal"
+                                placeholder={t("pos.enterSellingPrice")}
+                                aria-label={t("pos.price")}
+                                value={line.customPriceMajor ?? ""}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const minor = parseMinor(raw) ?? 0;
+                                  const stripMinor = computeStripPriceMinor(
+                                    minor,
+                                    line.stripsPerPack,
+                                    null,
+                                  );
+                                  setCart((prev) =>
+                                    prev.map((x) =>
+                                      x.medicineId === line.medicineId
+                                        ? {
+                                            ...x,
+                                            customPriceMajor: raw,
+                                            packSellingPriceMinor: minor,
+                                            stripSellingPriceMinor: stripMinor,
+                                            unitPriceMinor:
+                                              x.isStripBased &&
+                                              x.saleUnit === "strip"
+                                                ? stripMinor
+                                                : minor,
+                                          }
+                                        : x,
+                                    ),
+                                  );
+                                }}
+                                className="num h-8 w-24 rounded-lg border border-amber-500 bg-background px-2 text-xs outline-none focus:border-ring"
+                              />
+                            ) : (
+                              <>
+                                <Money minor={line.unitPriceMinor} />
+                                {line.isStripBased && (
+                                  <div className="text-[10px] text-muted-foreground">
+                                    /{" "}
+                                    {line.saleUnit === "strip"
+                                      ? t("packaging.stripUnit")
+                                      : t("packaging.packUnit")}
+                                  </div>
+                                )}
+                              </>
                             )}
                           </td>
                           {canDiscount && (
@@ -2776,6 +3073,136 @@ export default function PosView({
         onManualBarcode={(code) => enqueueScan(code)}
       />
 
+      {/* Owner-Only Out-of-Stock Sale Confirmation Modal */}
+      <Modal
+        open={Boolean(outOfStockModal)}
+        onClose={() => {
+          if (!submitting) {
+            setOutOfStockModal(null);
+          }
+        }}
+        title={t("pos.outOfStockConfirmTitle")}
+        size="lg"
+      >
+        {outOfStockModal && (
+          <form onSubmit={handleConfirmOutOfStockSale} className="space-y-4">
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+              <FiAlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="space-y-1">
+                <p className="font-bold">{t("pos.outOfStockConfirmPrompt")}</p>
+                {outOfStockModal.stockChanged && (
+                  <p className="font-semibold text-destructive">
+                    {t("pos.outOfStockChangedWarning")}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {outOfStockModal.shortages.map((s) => (
+                <div
+                  key={s.key}
+                  data-testid={`oos-confirm-row-${s.key}`}
+                  className="rounded-xl border border-border bg-muted/20 p-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-foreground">
+                      {s.medicineName}
+                      {!s.medicineId && s.catalogRefId && (
+                        <span className="ms-1.5 rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {t("pos.matchReferenceOnly")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="rounded-md bg-muted px-2 py-0.5">
+                        {t("pos.available")}:{" "}
+                        <strong className="num">{s.availableBaseQty}</strong>
+                      </span>
+                      <span className="rounded-md bg-muted px-2 py-0.5">
+                        {t("pos.requestedQty")}:{" "}
+                        <strong className="num">{s.requestedBaseQty}</strong>
+                      </span>
+                      <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-amber-800 dark:text-amber-300">
+                        {t("pos.shortageQty")}:{" "}
+                        <strong className="num">{s.shortageBaseQty}</strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                    {s.reliableUnitCostMinor && s.reliableUnitCostMinor > 0 ? (
+                      <div className="text-[11px] text-muted-foreground">
+                        {t("pos.outOfStockReferenceCost")}:{" "}
+                        <Money
+                          minor={s.reliableUnitCostMinor}
+                          className="font-bold text-foreground"
+                        />
+                        {s.stripsPerPack >= 2 && (
+                          <span className="ms-1">
+                            / {t("packaging.stripUnit")}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor={`oos-cost-${s.key}`}
+                          className="text-[11px] font-semibold text-amber-800 dark:text-amber-300"
+                        >
+                          {t("pos.outOfStockEnterUnitCost")} *
+                          {s.stripsPerPack >= 2 && (
+                            <span className="ms-1 font-normal text-muted-foreground">
+                              ({t("packaging.stripUnit")})
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          id={`oos-cost-${s.key}`}
+                          type="text"
+                          dir="ltr"
+                          inputMode="decimal"
+                          required
+                          placeholder="0.00"
+                          value={shortageCostInputs[s.key] ?? ""}
+                          onChange={(e) =>
+                            setShortageCostInputs((prev) => ({
+                              ...prev,
+                              [s.key]: e.target.value,
+                            }))
+                          }
+                          className="num h-8 w-32 rounded-lg border border-amber-500 bg-background px-2.5 text-xs font-bold outline-none focus:border-ring"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-3">
+              <AppButton
+                type="button"
+                variant="outline"
+                disabled={submitting}
+                data-testid="oos-confirm-cancel-btn"
+                onClick={() => setOutOfStockModal(null)}
+              >
+                {t("pos.outOfStockCancel")}
+              </AppButton>
+              <AppButton
+                type="submit"
+                variant="default"
+                loading={submitting}
+                data-testid="oos-confirm-continue-btn"
+              >
+                {t("pos.outOfStockContinue")}
+              </AppButton>
+            </div>
+          </form>
+        )}
+      </Modal>
+
       {/* Supervisor Approval Modal for Exceptional Discounts */}
       <Modal
         open={approverModalOpen}
@@ -2957,7 +3384,17 @@ export default function PosView({
                 <tbody className="divide-y divide-border">
                   {lastReceipt.items?.map((it) => (
                     <tr key={it._id}>
-                      <td className="py-2 font-semibold">{it.medicineName}</td>
+                      <td className="py-2 font-semibold">
+                        <div>{it.medicineName}</div>
+                        {it.soldWithoutStock && (it.shortageQuantity ?? 0) > 0 && (
+                          <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                            {t("pos.soldWithoutStockDetail", {
+                              shortage: it.shortageQuantity ?? 0,
+                              total: it.quantity,
+                            })}
+                          </div>
+                        )}
+                      </td>
                       <td className="num py-2 text-center">
                         {(it.stripsPerPackSnapshot ?? 1) >= 2 && it.saleUnit
                           ? `${it.saleQuantity ?? it.quantity} ${

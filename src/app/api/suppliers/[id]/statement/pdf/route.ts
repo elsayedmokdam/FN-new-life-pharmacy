@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { proxyFetch } from "@/lib/proxyFetch";
 import { BASE_URL } from "@/services/config";
 import { apiLanguage } from "@/services/utils/helpers/apiLanguage";
 import { getAccessToken } from "@/services/utils/helpers/getMyToken";
@@ -21,16 +22,16 @@ export async function GET(
   if (sp.get("to")) qs.set("to", sp.get("to")!);
   if (sp.get("branchId")) qs.set("branchId", sp.get("branchId")!);
 
-  const res = await fetch(
+  const { res, errorResponse } = await proxyFetch(
     `${BASE_URL}/suppliers/${id}/statement/pdf?${qs.toString()}`,
     {
       headers: {
         Authorization: `Bearer ${token}`,
         "Accept-Language": await apiLanguage(),
       },
-      cache: "no-store",
     },
   );
+  if (errorResponse) return errorResponse;
 
   if (!res.ok) {
     const body = await res
@@ -45,6 +46,7 @@ export async function GET(
   return new NextResponse(res.body, {
     headers: {
       "Content-Type": "application/pdf",
+      "X-Content-Type-Options": "nosniff",
       "Content-Disposition":
         res.headers.get("content-disposition") ??
         `inline; filename="supplier-statement-${id}.pdf"`,

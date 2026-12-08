@@ -210,7 +210,7 @@ export default function SalesView({
     domain: "sales:returns",
     params: { page: retPage },
     tags: ["sales-returns"],
-    staleTimeMs: 30_000,
+    staleTimeMs: 0,
     enabled: tab === "returns",
     initialData: returnsMatchesInitial ? initialReturns : undefined,
     initialParamsMatch: returnsMatchesInitial,
@@ -229,7 +229,7 @@ export default function SalesView({
     domain: "sales:inspections",
     params: { branchId: selectedBranchId || "all" },
     tags: ["sales-returns"],
-    staleTimeMs: 30_000,
+    staleTimeMs: 0,
     enabled: tab === "inspections",
     fetcher: async () => {
       const res = await getReturnInspectionsAction({
@@ -939,6 +939,14 @@ export default function SalesView({
                     <tr key={it._id}>
                       <td className="py-2 font-semibold">
                         <div>{it.medicineName}</div>
+                        {it.soldWithoutStock && (it.shortageQuantity ?? 0) > 0 && (
+                          <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                            {t("pos.soldWithoutStockDetail", {
+                              shortage: it.shortageQuantity ?? 0,
+                              total: it.quantity,
+                            })}
+                          </div>
+                        )}
                         {(it.stripsPerPackSnapshot ?? 1) >= 2 && (
                           <div className="text-[10px] font-normal text-muted-foreground">
                             {it.saleUnit === "strip"
@@ -1634,7 +1642,8 @@ export default function SalesView({
                           openReturnModal(
                             m.invoice._id,
                             selectedReturnMedicine?._id ||
-                              m.matchedItems?.[0]?.medicineId,
+                              m.matchedItems?.[0]?.medicineId ||
+                              undefined,
                           );
                         }}
                       >

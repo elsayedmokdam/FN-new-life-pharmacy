@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { proxyFetch } from "@/lib/proxyFetch";
 import { BASE_URL } from "@/services/config";
 import { apiLanguage } from "@/services/utils/helpers/apiLanguage";
 import { getAccessToken } from "@/services/utils/helpers/getMyToken";
@@ -28,13 +29,17 @@ export async function GET(req: NextRequest) {
     if (v) qs.set(k, v);
   }
 
-  const res = await fetch(`${BASE_URL}/reports/export/${format}?${qs}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Accept-Language": await apiLanguage(),
+  const { res, errorResponse } = await proxyFetch(
+    `${BASE_URL}/reports/export/${format}?${qs}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Accept-Language": await apiLanguage(),
+      },
     },
-    cache: "no-store",
-  });
+    60_000,
+  );
+  if (errorResponse) return errorResponse;
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({ message: "Export failed" }));
@@ -48,6 +53,7 @@ export async function GET(req: NextRequest) {
     headers: {
       "Content-Type":
         res.headers.get("content-type") ?? "application/octet-stream",
+      "X-Content-Type-Options": "nosniff",
       "Content-Disposition":
         res.headers.get("content-disposition") ??
         `attachment; filename="newlife-report.${format === "excel" ? "xlsx" : "pdf"}"`,

@@ -22,7 +22,8 @@ import {
   resetWorkspaceVisibilityAction,
   updateWorkspaceVisibilityAction,
 } from "@/services/actions/settings.action";
-import { notify } from "@/services/utils/helpers/alerts";
+import { confirmDialog, notify } from "@/services/utils/helpers/alerts";
+import { safeAction } from "@/services/utils/safeAction";
 import type {
   WorkspaceCatalogItem,
   WorkspaceVisibility,
@@ -177,9 +178,17 @@ export default function WorkspaceCustomizationPanel() {
   };
 
   const handleReset = async () => {
+    const ok = await confirmDialog({
+      title: t("app.confirm"),
+      text: t("workspace.restoreDefaults"),
+      confirmText: t("app.confirm"),
+      cancelText: t("app.cancel"),
+      danger: true,
+    });
+    if (!ok) return;
     setResetting(true);
     try {
-      const res = await resetWorkspaceVisibilityAction();
+      const res = await safeAction(() => resetWorkspaceVisibilityAction());
       if (!res.ok) {
         notify.apiError(res.error);
         return;

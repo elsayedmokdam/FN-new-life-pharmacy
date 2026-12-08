@@ -524,6 +524,13 @@ export default function TransfersWorkbench() {
   const handlePrintTransfer = (tr: StockTransfer) => {
     const win = window.open("", "_blank", "width=900,height=700");
     if (!win) return;
+    const escapeHtml = (value: unknown) =>
+      String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     const rowsHtml = (tr.items ?? [])
       .map((it) => {
         const dispatched = it.dispatchedQuantity ?? it.quantity;
@@ -535,40 +542,40 @@ export default function TransfersWorkbench() {
         const batchesHtml = (it.batchAllocations ?? [])
           .map(
             (b) =>
-              `${b.batchNumber || "—"} (${b.quantity} · ${b.expiryDate ? formatDate(b.expiryDate, locale) : "—"})`,
+              `${escapeHtml(b.batchNumber || "—")} (${escapeHtml(b.quantity)} · ${escapeHtml(b.expiryDate ? formatDate(b.expiryDate, locale) : "—")})`,
           )
           .join("<br/>");
         return `<tr>
-          <td style="padding:6px;border:1px solid #ddd">${it.medicineNameSnapshot}</td>
-          <td style="padding:6px;border:1px solid #ddd;text-align:center">${it.quantity}</td>
-          <td style="padding:6px;border:1px solid #ddd;text-align:center">${dispatched}</td>
-          <td style="padding:6px;border:1px solid #ddd;text-align:center">${received}</td>
-          <td style="padding:6px;border:1px solid #ddd;text-align:center">${remaining}</td>
+          <td style="padding:6px;border:1px solid #ddd">${escapeHtml(it.medicineNameSnapshot)}</td>
+          <td style="padding:6px;border:1px solid #ddd;text-align:center">${escapeHtml(it.quantity)}</td>
+          <td style="padding:6px;border:1px solid #ddd;text-align:center">${escapeHtml(dispatched)}</td>
+          <td style="padding:6px;border:1px solid #ddd;text-align:center">${escapeHtml(received)}</td>
+          <td style="padding:6px;border:1px solid #ddd;text-align:center">${escapeHtml(remaining)}</td>
           <td style="padding:6px;border:1px solid #ddd;font-size:11px">${batchesHtml || "—"}</td>
         </tr>`;
       })
       .join("");
     win.document.write(`<!doctype html><html dir="${locale === "ar" ? "rtl" : "ltr"}">
-      <head><title>${tr.transferNumber}</title>
+      <head><title>${escapeHtml(tr.transferNumber)}</title>
       <style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}table{width:100%;border-collapse:collapse;margin-top:16px}th{background:#f3f4f6;padding:8px;border:1px solid #ddd;font-size:12px}</style>
       </head><body>
-      <h2>${t("transfers.documentTitle")} — ${tr.transferNumber}</h2>
-      <p><strong>${t("transfers.sourceBranch")}:</strong> ${tr.sourceBranchId?.name || "—"} &nbsp;|&nbsp;
-         <strong>${t("transfers.destinationBranch")}:</strong> ${tr.destinationBranchId?.name || "—"} &nbsp;|&nbsp;
-         <strong>${t("app.status")}:</strong> ${tr.status}</p>
-      ${tr.referenceCode ? `<p><strong>${t("transfers.referenceCode")}:</strong> ${tr.referenceCode}</p>` : ""}
+      <h2>${escapeHtml(t("transfers.documentTitle"))} — ${escapeHtml(tr.transferNumber)}</h2>
+      <p><strong>${escapeHtml(t("transfers.sourceBranch"))}:</strong> ${escapeHtml(tr.sourceBranchId?.name || "—")} &nbsp;|&nbsp;
+         <strong>${escapeHtml(t("transfers.destinationBranch"))}:</strong> ${escapeHtml(tr.destinationBranchId?.name || "—")} &nbsp;|&nbsp;
+         <strong>${escapeHtml(t("app.status"))}:</strong> ${escapeHtml(tr.status)}</p>
+      ${tr.referenceCode ? `<p><strong>${escapeHtml(t("transfers.referenceCode"))}:</strong> ${escapeHtml(tr.referenceCode)}</p>` : ""}
       <table>
         <thead><tr>
-          <th>${t("pos.medicine")}</th>
-          <th>${t("transfers.requestedQty")}</th>
-          <th>${t("transfers.dispatchedQty")}</th>
-          <th>${t("transfers.receivedQty")}</th>
-          <th>${t("transfers.remainingQty")}</th>
-          <th>${t("transfers.batches")}</th>
+          <th>${escapeHtml(t("pos.medicine"))}</th>
+          <th>${escapeHtml(t("transfers.requestedQty"))}</th>
+          <th>${escapeHtml(t("transfers.dispatchedQty"))}</th>
+          <th>${escapeHtml(t("transfers.receivedQty"))}</th>
+          <th>${escapeHtml(t("transfers.remainingQty"))}</th>
+          <th>${escapeHtml(t("transfers.batches"))}</th>
         </tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
-      ${tr.notes ? `<p style="margin-top:16px"><strong>${t("app.notes")}:</strong> ${tr.notes}</p>` : ""}
+      ${tr.notes ? `<p style="margin-top:16px"><strong>${escapeHtml(t("app.notes"))}:</strong> ${escapeHtml(tr.notes)}</p>` : ""}
       <script>window.print()</script>
       </body></html>`);
     win.document.close();
@@ -591,11 +598,11 @@ export default function TransfersWorkbench() {
     },
     {
       key: "route",
-      header: `${t("transfers.sourceBranch")} → ${t("transfers.destinationBranch")}`,
+      header: `${t("transfers.sourceBranch")} / ${t("transfers.destinationBranch")}`,
       cell: (r) => (
-        <div className="text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="font-semibold">{r.sourceBranchId?.name || "—"}</span>
-          <span className="mx-1.5 text-muted-foreground">→</span>
+          <span className="inline-block text-muted-foreground rtl:rotate-180" aria-hidden="true">→</span>
           <span className="font-semibold">
             {r.destinationBranchId?.name || "—"}
           </span>

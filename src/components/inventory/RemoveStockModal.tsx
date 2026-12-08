@@ -153,6 +153,12 @@ export default function RemoveStockModal({
           ).filter((b) => (b.remainingQuantity ?? 0) > 0);
           setBatches(batchList);
         })
+        .catch(() => {
+          if (!cancelled) {
+            setStockRow(null);
+            setBatches([]);
+          }
+        })
         .finally(() => {
           if (!cancelled) setLoadingStock(false);
         });
@@ -170,11 +176,11 @@ export default function RemoveStockModal({
 
   const maxAvailableBase = useMemo(() => {
     if (selectedBatch) return selectedBatch.remainingQuantity;
+    const totalAllBatches = batches.reduce(
+      (sum, b) => sum + (b.remainingQuantity ?? 0),
+      0,
+    );
     if (reasonCategory === "expired") {
-      const totalAllBatches = batches.reduce(
-        (sum, b) => sum + (b.remainingQuantity ?? 0),
-        0,
-      );
       return (
         totalAllBatches ||
         stockRow?.availableQuantity ||
@@ -182,8 +188,17 @@ export default function RemoveStockModal({
         0
       );
     }
-    return stockRow?.availableQuantity ?? initial?.availableQuantity ?? 0;
-  }, [selectedBatch, reasonCategory, batches, stockRow, initial]);
+    // Fall back to non-expired batch sum when branch has >100 SKUs and medicine wasn't in the first page of getInventoryAction
+    const sellableBatchSum = batches.reduce((sum, b) => {
+      const expMs = b.expiryDate ? new Date(b.expiryDate).getTime() : Infinity;
+      return expMs > todayCutoffMs ? sum + (b.remainingQuantity ?? 0) : sum;
+    }, 0);
+    return (
+      stockRow?.availableQuantity ??
+      initial?.availableQuantity ??
+      sellableBatchSum
+    );
+  }, [selectedBatch, reasonCategory, batches, stockRow, initial, todayCutoffMs]);
 
   const parsedQty = Math.floor(Number(quantity) || 0);
   const baseQtyToRemove = useMemo(() => {
@@ -270,6 +285,7 @@ export default function RemoveStockModal({
     <Modal
       open={open}
       onClose={onClose}
+      preventClose={submitting}
       title={t("inventory.removeStockTitle")}
       size="lg"
     >

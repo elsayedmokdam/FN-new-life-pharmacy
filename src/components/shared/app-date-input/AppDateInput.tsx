@@ -17,14 +17,15 @@ export default function AppDateInput({
   value = "",
   onChange,
   type = "date",
-  placeholder: _p,
   ...rest
 }: Props) {
+  const { placeholder: _ignoredPlaceholder, ...inputProps } = rest;
+  void _ignoredPlaceholder;
   return (
     <Field className="gap-5">
       {label && <FieldLabel>{label}</FieldLabel>}
       <input
-        {...rest}
+        {...inputProps}
         type={type}
         value={value}
         onChange={(e) => onChange?.(e.target.value)}

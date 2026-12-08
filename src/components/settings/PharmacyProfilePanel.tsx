@@ -22,7 +22,7 @@ import {
   updatePharmacyProfileAction,
   uploadPharmacyLogoAction,
 } from "@/services/actions/settings.action";
-import { notify } from "@/services/utils/helpers/alerts";
+import { confirmDialog, notify } from "@/services/utils/helpers/alerts";
 import { safeAction } from "@/services/utils/safeAction";
 import type { PharmacyProfile } from "@/services/types/settings_interface";
 
@@ -226,8 +226,16 @@ export default function PharmacyProfilePanel({
     });
   };
 
-  const handleDeleteLogo = () => {
+  const handleDeleteLogo = async () => {
     if (!canEdit || !currentProfile?.logoFileId) return;
+    const ok = await confirmDialog({
+      title: t("app.confirm"),
+      text: t("pharmacyProfile.removeLogo"),
+      confirmText: t("app.confirm"),
+      cancelText: t("app.cancel"),
+      danger: true,
+    });
+    if (!ok) return;
     startLogo(async () => {
       const res = await safeAction(() => deletePharmacyLogoAction());
       if (!res.ok) return notify.apiError(res.error);

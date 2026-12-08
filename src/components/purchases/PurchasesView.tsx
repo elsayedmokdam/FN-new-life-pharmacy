@@ -781,6 +781,11 @@ export default function PurchasesView({
                 : it.medicineId._id,
             medicineLabel:
               typeof it.medicineId === "object" ? it.medicineId.brandName : "",
+            barcode:
+              it.scannedBarcode ||
+              (typeof it.medicineId === "object"
+                ? it.medicineId.barcode
+                : undefined),
             quantity: it.quantity,
             bonusQuantity: it.bonusQuantity,
             purchasePriceMajor: purchaseMajor,
@@ -880,6 +885,8 @@ export default function PurchasesView({
     }
 
     const mappedItems = items.map((it) => {
+      const lineBarcode =
+        it.barcode?.trim() || it.extractedBarcode?.trim() || undefined;
       if (it.pricingSource === "barcode_scan") {
         const resolved = validateScannerPricing(getRowScannerState(it)).resolved!;
         return {
@@ -894,6 +901,7 @@ export default function PurchasesView({
           pharmacistDiscountType: resolved.pharmacistDiscountType,
           pharmacistDiscountPctBps: resolved.discountPctBps,
           pricingSource: "barcode_scan" as const,
+          ...(lineBarcode ? { scannedBarcode: lineBarcode } : {}),
           batchNumber: it.batchNumber.trim(),
           expiryDate: it.expiryDate,
         };
@@ -911,6 +919,7 @@ export default function PurchasesView({
         ...(sellingMinor !== null && sellingMinor > 0
           ? { sellingPriceMinor: sellingMinor }
           : {}),
+        ...(lineBarcode ? { scannedBarcode: lineBarcode } : {}),
         batchNumber: it.batchNumber.trim(),
         expiryDate: it.expiryDate,
       };
@@ -1539,7 +1548,9 @@ export default function PurchasesView({
                                 manufacturer: nextId ? med?.manufacturer : undefined,
                                 dosageForm: nextId ? med?.dosageForm : undefined,
                                 concentration: nextId ? med?.concentration : undefined,
-                                barcode: nextId ? med?.barcode : undefined,
+                                barcode: nextId
+                                  ? med?.barcode || row.barcode
+                                  : undefined,
                                 packageSize: nextId ? med?.packageSize : undefined,
                                 isStripBased: nextId ? Boolean(med?.isStripBased) : false,
                                 stripsPerPack:
@@ -1612,6 +1623,25 @@ export default function PurchasesView({
                             </span>
                           )}
                         </div>
+                      )}
+                      {it.medicineId && (
+                        <input
+                          type="text"
+                          dir="ltr"
+                          maxLength={64}
+                          aria-label={t("medicine.barcode")}
+                          placeholder={t("medicine.barcode")}
+                          value={it.barcode ?? ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setItems((prev) =>
+                              prev.map((row, rIdx) =>
+                                rIdx === idx ? { ...row, barcode: val } : row,
+                              ),
+                            );
+                          }}
+                          className="mt-1.5 h-7 w-full rounded-lg border border-input bg-background px-2 font-mono text-[11px] outline-none focus:border-ring"
+                        />
                       )}
                       {it.rowError && (
                         <p className="mt-1 text-[11px] font-medium text-destructive">
@@ -1697,7 +1727,7 @@ export default function PurchasesView({
                           );
                         };
                         return (
-                          <div className="col-span-2 grid grid-cols-3 gap-2 sm:col-span-4 lg:col-span-4">
+                          <div className="col-span-2 grid grid-cols-1 gap-2 sm:col-span-4 sm:grid-cols-3 lg:col-span-4">
                             <div>
                               <label className="mb-1 block truncate text-[11px] font-semibold text-muted-foreground">
                                 {t("purchase.scannerPricing.sellingPriceRequired")}{" "}

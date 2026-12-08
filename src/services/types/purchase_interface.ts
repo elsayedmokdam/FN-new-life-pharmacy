@@ -17,6 +17,7 @@ export interface PurchaseItemInput {
   pharmacistDiscountType?: DiscountType;
   pharmacistDiscountPctBps?: number;
   pricingSource?: "barcode_scan" | "manual" | "ocr";
+  scannedBarcode?: string;
   effectiveDiscountPctBps?: number | null; // owner-only
   purchaseDiscountRank?: MedicineDiscountRank | null; // owner-only
   batchNumber: string;
@@ -48,6 +49,7 @@ export interface PurchaseInvoiceItem {
   pharmacistDiscountType?: DiscountType;
   pharmacistDiscountPctBps?: number;
   pricingSource?: "barcode_scan" | "manual" | "ocr";
+  scannedBarcode?: string;
   effectiveDiscountPctBps?: number | null; // owner-only
   purchaseDiscountRank?: MedicineDiscountRank | null; // owner-only
   batchNumber: string;

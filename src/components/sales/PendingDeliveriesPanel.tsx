@@ -228,21 +228,32 @@ export default function PendingDeliveriesPanel({
     reconciliationRequiredCount: 0,
   };
 
-  const handleDispatch = (sale: SaleInvoice) => {
-    void singleFlight.run(`dispatch:${sale._id}`, async () => {
+  const runTransition = (fn: () => Promise<void>) =>
+    new Promise<void>((resolve) => {
       startTransition(async () => {
+        try {
+          await fn();
+        } finally {
+          resolve();
+        }
+      });
+    });
+
+  const handleDispatch = (sale: SaleInvoice) => {
+    void singleFlight.run(`dispatch:${sale._id}`, () =>
+      runTransition(async () => {
         const res = await safeAction(() => dispatchDeliveryAction(sale._id, {}));
         if (!res.ok) return notify.apiError(res.error);
         invalidateAfterMutation("delivery_mutated");
         query.refetch({ force: true });
         notify.success(t("delivery.dispatchedSuccess"));
-      });
-    });
+      }),
+    );
   };
 
   const handleMarkDelivered = (sale: SaleInvoice) => {
-    void singleFlight.run(`deliver:${sale._id}`, async () => {
-      startTransition(async () => {
+    void singleFlight.run(`deliver:${sale._id}`, () =>
+      runTransition(async () => {
         const res = await safeAction(() =>
           updateDeliveryStatusAction(sale._id, { deliveryStatus: "delivered" }),
         );
@@ -250,8 +261,8 @@ export default function PendingDeliveriesPanel({
         invalidateAfterMutation("delivery_mutated");
         query.refetch({ force: true });
         notify.success(t("delivery.deliveredStillPendingHint"));
-      });
-    });
+      }),
+    );
   };
 
   const openCollectModal = (sale: SaleInvoice) => {
@@ -347,8 +358,8 @@ export default function PendingDeliveriesPanel({
       ? new Date(collectedAtLocal).toISOString()
       : new Date().toISOString();
 
-    void singleFlight.run(`collect:${collectTarget._id}`, async () => {
-      startTransition(async () => {
+    void singleFlight.run(`collect:${collectTarget._id}`, () =>
+      runTransition(async () => {
         let payload:
           | FormData
           | Parameters<typeof reconcileDeliveryCollectionAction>[1];
@@ -412,8 +423,8 @@ export default function PendingDeliveriesPanel({
         query.refetch({ force: true });
         setCollectTarget(null);
         notify.success(t("delivery.collectionReconciled"));
-      });
-    });
+      }),
+    );
   };
 
   const submitReverse = (e: React.FormEvent) => {
@@ -422,15 +433,16 @@ export default function PendingDeliveriesPanel({
     if (reverseReason.trim().length < 3) {
       return notify.error(t("delivery.discrepancyReasonRequired"));
     }
-    void singleFlight.run(`reverse:${reverseTarget.collection._id}`, async () => {
-      startTransition(async () => {
+    const stableReverseKey = `drev:${reverseTarget.collection._id}`;
+    void singleFlight.run(`reverse:${reverseTarget.collection._id}`, () =>
+      runTransition(async () => {
         const res = await safeAction(() =>
           reverseDeliveryCollectionAction(
             reverseTarget.sale._id,
             reverseTarget.collection._id,
             {
               reason: reverseReason.trim(),
-              idempotencyKey: makeIdempotencyKey("drev"),
+              idempotencyKey: stableReverseKey,
             },
           ),
         );
@@ -441,8 +453,8 @@ export default function PendingDeliveriesPanel({
         setHistoryTarget(null);
         setReverseReason("");
         notify.success(t("delivery.collectionReversed"));
-      });
-    });
+      }),
+    );
   };
 
   const submitFailReturn = (e: React.FormEvent) => {
@@ -470,8 +482,8 @@ export default function PendingDeliveriesPanel({
       return notify.error(t("return.selectItems"));
     }
 
-    void singleFlight.run(`fail:${failTarget._id}`, async () => {
-      startTransition(async () => {
+    void singleFlight.run(`fail:${failTarget._id}`, () =>
+      runTransition(async () => {
         const res = await safeAction(() =>
           failOrReturnDeliveryAction(failTarget._id, {
             outcome: failOutcome,
@@ -488,8 +500,8 @@ export default function PendingDeliveriesPanel({
         setFailFullSale(null);
         setFailReason("");
         notify.success(t("delivery.failReturnSuccess"));
-      });
-    });
+      }),
+    );
   };
 
   const columns: Column<SaleInvoice>[] = [

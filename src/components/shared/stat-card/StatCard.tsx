@@ -5,7 +5,7 @@ interface StatCardProps {
   children?: React.ReactNode;
   value?: React.ReactNode;
   icon?: React.ReactNode;
-  hint?: string;
+  hint?: React.ReactNode;
   accent?: string;
   className?: string;
 }

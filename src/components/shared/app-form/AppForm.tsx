@@ -191,7 +191,7 @@ const AppForm = forwardRef<AppFormRef, AppFormProps>(
               <AppButton
                 type="button"
                 onClick={() => reset()}
-                className="w-full bg-muted text-foreground px-6 py-6 rounded-xl hover:bg-gray-300 transition"
+                className="w-full rounded-xl bg-muted px-6 py-6 text-foreground transition hover:bg-muted/80"
               >
                 {resetText}
               </AppButton>

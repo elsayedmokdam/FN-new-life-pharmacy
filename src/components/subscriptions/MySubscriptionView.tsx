@@ -20,7 +20,8 @@ import AskToUpgradeModal from "./AskToUpgradeModal";
 import { useT } from "@/i18n/LocaleProvider";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { cancelMyUpgradeRequestAction } from "@/services/actions/upgradeRequest.action";
-import { notify } from "@/services/utils/helpers/alerts";
+import { confirmDialog, notify } from "@/services/utils/helpers/alerts";
+import { safeAction } from "@/services/utils/safeAction";
 import type {
   MySubscriptionPayload,
   SubscriptionCashCollection,
@@ -95,18 +96,31 @@ export default function MySubscriptionView({
   }, [sub, remainingDays]);
 
   const handleCancelRequest = async (reqDoc: SubscriptionUpgradeRequest) => {
+    const ok = await confirmDialog({
+      title: t("app.confirm"),
+      text: t("upgradeRequest.cancelBtn"),
+      confirmText: t("app.confirm"),
+      cancelText: t("app.cancel"),
+      danger: true,
+    });
+    if (!ok) return;
     setCancellingId(reqDoc._id);
-    const res = await cancelMyUpgradeRequestAction(reqDoc._id);
-    setCancellingId(null);
-    if (!res.ok) return notify.apiError(res.error);
-    const updated = res.data.data;
-    setRequests((prev) =>
-      prev.map((r) => (r._id === updated._id ? updated : r)),
-    );
-    if (activeRequest?._id === updated._id) {
-      setActiveRequest(null);
+    try {
+      const res = await safeAction(() =>
+        cancelMyUpgradeRequestAction(reqDoc._id),
+      );
+      if (!res.ok) return notify.apiError(res.error);
+      const updated = res.data.data;
+      setRequests((prev) =>
+        prev.map((r) => (r._id === updated._id ? updated : r)),
+      );
+      if (activeRequest?._id === updated._id) {
+        setActiveRequest(null);
+      }
+      notify.success(t("upgradeRequest.cancelledSuccess"));
+    } finally {
+      setCancellingId(null);
     }
-    notify.success(t("upgradeRequest.cancelledSuccess"));
   };
 
   const columns: Column<SubscriptionCashCollection>[] = [

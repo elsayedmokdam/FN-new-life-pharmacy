@@ -101,7 +101,8 @@ export interface PosImageIdentifyResult {
 
 export interface SaleInvoiceItem {
   _id: string;
-  medicineId: string;
+  medicineId: string | null;
+  catalogRefId?: string | null;
   medicineName: string;
   barcode?: string;
   scannedBarcode?: string;
@@ -114,12 +115,43 @@ export interface SaleInvoiceItem {
   quantity: number;
   returnedQuantity: number;
   remainingReturnable?: number;
+  soldWithoutStock?: boolean;
+  fulfilledFromStockQuantity?: number;
+  shortageQuantity?: number;
   unitPriceMinor: number;
   unitSellingPriceMinor?: number;
   discountMinor: number;
   lineTotalMinor: number;
   unitCostMinor?: number; // owner only
   lineCogsMinor?: number; // owner only
+  fulfilledCogsMinor?: number; // owner only
+  shortageUnitCostMinor?: number | null; // owner only
+  shortageCogsMinor?: number; // owner only
+  shortageCostSource?: string | null; // owner only
+}
+
+export interface OutOfStockShortageItem {
+  key: string;
+  medicineId: string | null;
+  catalogRefId: string | null;
+  medicineName: string;
+  requestedBaseQty: number;
+  availableBaseQty: number;
+  shortageBaseQty: number;
+  saleUnit: SaleUnit;
+  stripsPerPack: number;
+  unitSellingPriceMinor: number;
+  reliableUnitCostMinor: number | null;
+  costSource: string | null;
+  requiresCostInput: boolean;
+  stockChanged?: boolean;
+}
+
+export interface OutOfStockConfirmationIssues {
+  code: "OUT_OF_STOCK_CONFIRMATION_REQUIRED";
+  stockChanged?: boolean;
+  requiresCostInput?: boolean;
+  shortages: OutOfStockShortageItem[];
 }
 
 export interface SaleReturnItem {
@@ -207,6 +239,9 @@ export interface SaleInvoice {
   collectionStatus?: DeliveryCollectionStatus | null;
   stockDeducted?: boolean;
   stockDeductedAt?: string | null;
+  hasOutOfStockItems?: boolean;
+  outOfStockApprovedBy?: string | null;
+  outOfStockConfirmedAt?: string | null;
   dispatchedAt?: string | null;
   dispatchedBy?: { _id: string; fullName: string } | string | null;
   returnedValueMinor?: number;
@@ -241,14 +276,23 @@ export interface CreateSalePayload {
     address?: string;
   };
   items: Array<{
-    medicineId: string;
+    medicineId?: string;
+    catalogRefId?: string;
     quantity: number;
     saleUnit?: SaleUnit;
     saleQuantity?: number;
     discountMinor?: number;
+    customUnitSellingPriceMinor?: number;
     scannedBarcode?: string;
     packageUnit?: string;
     conversionFactor?: number;
+  }>;
+  allowOutOfStockSale?: boolean;
+  confirmedOutOfStockItems?: Array<{
+    medicineId?: string;
+    catalogRefId?: string;
+    confirmedShortageBaseQty: number;
+    shortageUnitCostMinor?: number;
   }>;
   invoiceDiscountMinor?: number;
   invoiceDiscountType?: "percent" | "amount";

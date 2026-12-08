@@ -493,7 +493,15 @@ export default function ProfitableMedicinesSection({
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                     <XAxis dataKey="date" stroke={textColor} fontSize={11} />
                     <YAxis stroke={textColor} fontSize={11} />
-                    <Tooltip />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "var(--popover)",
+                        borderColor: "var(--border)",
+                        color: "var(--popover-foreground)",
+                        borderRadius: "0.75rem",
+                      }}
+                      labelStyle={{ color: "var(--foreground)" }}
+                    />
                     <Area
                       type="monotone"
                       dataKey="revenue"

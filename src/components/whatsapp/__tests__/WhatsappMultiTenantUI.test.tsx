@@ -49,7 +49,7 @@ vi.mock("@/services/utils/helpers/alerts", () => ({
 
 describe("Multi-Tenant WhatsApp Integration UI", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   it("allows Pharmacy Owner to connect via Meta Embedded Signup without ever handling access tokens in the browser", async () => {
@@ -302,7 +302,9 @@ describe("Multi-Tenant WhatsApp Integration UI", () => {
     render(<OwnerWhatsappIntegrationView />);
 
     await waitFor(() => {
-      expect(screen.getByText("whatsapp.connectBtn")).toBeTruthy();
+      const btn = screen.getByText("whatsapp.connectBtn").closest("button");
+      expect(btn).toBeTruthy();
+      expect(btn?.disabled).toBe(false);
     });
 
     const btn = screen.getByText("whatsapp.connectBtn");

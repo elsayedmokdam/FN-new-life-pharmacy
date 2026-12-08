@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { getSession, signIn } from "next-auth/react";
 import {
   FiActivity,
@@ -36,7 +36,6 @@ const COMPONENTS = { input: AppInput };
 export default function SigninForm() {
   const { t, locale, dir } = useT();
   const isAr = locale === "ar";
-  const router = useRouter();
   const searchParams = useSearchParams();
   const callbackUrl = searchParams.get("callbackUrl");
 
@@ -94,8 +93,8 @@ export default function SigninForm() {
     const session = await getSession();
     const fallback = roleHome(session?.user?.role);
     const target = callbackUrl ? safeRedirect(callbackUrl, fallback) : fallback;
-    router.push(target);
-    window.location.reload();
+    // Full navigation ensures fresh server session & middleware state without racing router.push + reload
+    window.location.assign(target);
   };
 
   const handlePasswordSubmit = async (values: {
@@ -145,14 +144,19 @@ export default function SigninForm() {
   };
 
   const handleResend = async () => {
-    if (!challenge || cooldown.active) return;
+    if (!challenge || cooldown.active || resending) return;
     setResending(true);
-    const res = await resendOtpAction({ challengeId: challenge.challengeId });
-    setResending(false);
-    if (!res.ok) return notify.apiError(res.error);
-    setChallenge(res.data.data);
-    cooldown.start();
-    notify.success(t("auth.otpResent"));
+    try {
+      const res = await resendOtpAction({ challengeId: challenge.challengeId });
+      if (!res.ok) return notify.apiError(res.error);
+      setChallenge(res.data.data);
+      cooldown.start();
+      notify.success(t("auth.otpResent"));
+    } catch {
+      notify.error(t("app.error"));
+    } finally {
+      setResending(false);
+    }
   };
 
   return (

@@ -177,7 +177,12 @@ export default function OwnerDashboardView({
           title={t("dashboard.grossProfit")}
           icon={<FiTrendingUp className="size-5" />}
           value={<Money minor={k.grossProfitMinor} tone="deposit" />}
-          hint={`${t("dashboard.cogs")}: `}
+          hint={
+            <span className="inline-flex items-center gap-1">
+              <span>{t("dashboard.cogs")}:</span>
+              <Money minor={k.cogsMinor} />
+            </span>
+          }
         />
         <StatCard
           title={t("dashboard.netProfit")}
